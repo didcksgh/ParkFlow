@@ -1,4 +1,5 @@
-import java.time.LocalDateTime;
+package src;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -78,7 +79,7 @@ public class ParkingLot {
         if(!parkedCar.add(car.getPlateNumber())) {
             throw new IllegalStateException("Error: Same plate number detected!");
         }
-        ParkingRecord record = new ParkingRecord(LocalDateTime.now());
+        ParkingRecord record = new ParkingRecord(Instant.now());
 
         records.putIfAbsent(car.getPlateNumber(), new ArrayList<>());
         records.get(car.getPlateNumber()).add(record);
@@ -109,7 +110,7 @@ public class ParkingLot {
 
         }
         //record the exit time
-        records.get(car.getPlateNumber()).getLast().setOut(LocalDateTime.now());
+        records.get(car.getPlateNumber()).getLast().setOut(Instant.now());
 
         //remove the car from the parking car set
         parkedCar.remove(car.getPlateNumber());

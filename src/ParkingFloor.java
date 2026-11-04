@@ -1,3 +1,4 @@
+package src;
 public class ParkingFloor {
     private int floor;
     private int space;

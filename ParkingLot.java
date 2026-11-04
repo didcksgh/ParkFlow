@@ -52,6 +52,10 @@ public class ParkingLot {
         return totalSpace;
     }
 
+    public int getavailableSpace() {
+        return totalSpace - parkedCar.size();
+    }
+
     public int[] getFloorInfo(int idx) {
         return new int[]{lot[idx].getFloor(), lot[idx].getSpace()};
     }
@@ -62,8 +66,7 @@ public class ParkingLot {
         //check if the car previously left the parking lot
         //wihtout proper exit record
         if(records.get(plateNumber) != null && !records.get(plateNumber).isEmpty()) {
-            int size = records.get(plateNumber).size();
-            if(records.get(plateNumber).get(size - 1).getOut() == null) {
+            if(records.get(plateNumber).getLast().getOut() == null) {
                 throw new IllegalStateException("Error: This car left the parking lot abnormal way");
             }
         }
@@ -90,5 +93,25 @@ public class ParkingLot {
         for(String number : parkedCar) {
             System.out.println(number);
         }
+    }
+
+    public void exit(Vehicle car) {
+        //check if the car is in the parked car set
+        if(!parkedCar.contains(car.getPlateNumber())) {
+            throw new IllegalStateException("Error: The car is not detected");
+        }
+
+        //check if the car is in out record
+        //For v1, there's not pre-paid system
+        //the last out should be null for a valid parking car
+        if(records.get(car.getPlateNumber()).getLast().getOut() != null) {
+            throw new IllegalStateException("Error: The car has no valid enter record");
+
+        }
+        //record the exit time
+        records.get(car.getPlateNumber()).getLast().setOut(LocalDateTime.now());
+
+        //remove the car from the parking car set
+        parkedCar.remove(car.getPlateNumber());
     }
 }

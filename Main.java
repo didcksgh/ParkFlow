@@ -4,29 +4,11 @@ public class Main {
         int space = 10;
 
         //create the parking lot
-        ParkingLot parkingLot = new ParkingLot(2);
+        ParkingLot parkingLot = new ParkingLot(1);
         parkingLot.setFloorSpace(floor, space);
-        
 
-        parkingLot.setFloorSpace(2, 10);
-        parkingLot.setFloorSpace(1, 15);
-        
-
-        for(int i = 0; i < parkingLot.getTotalFloor(); i++) {
-            int[] floorInfo = parkingLot.getFloorInfo(i);
-            System.out.println("The floor: " + floorInfo[0]);
-            System.out.println("The space: " + floorInfo[1]);
-
-        }
-
-        System.out.println("The total space is " + parkingLot.getTotalSpace());
-
-        
-        /** 
         //car is created
         Vehicle car = new Vehicle("abc123");
-
-        
         //car is entered
         parkingLot.enter(car);
 
@@ -35,18 +17,34 @@ public class Main {
 
         //search the car in the parking lot
         String plateNumber1 = "abc123";
-        System.out.println(parkingLot.searchCar(plateNumber1));
-        String plateNumber2 = "123abc";
-        System.out.println(parkingLot.searchCar(plateNumber2));
-
-        Vehicle car2 = new Vehicle("123abc");
+        System.out.println(parkingLot.searchCar(plateNumber1) ? "found " + plateNumber1 : "not found " + plateNumber1);
+        System.out.println("The number of available lots is " + parkingLot.getavailableSpace());
         
-        parkingLot.enter(car2);
+        //car exit
+        parkingLot.exit(car);
 
         parkingLot.printParkedCarList();
+        System.out.println(parkingLot.searchCar(plateNumber1) ? "found " + plateNumber1 : "not found " + plateNumber1);
 
-        System.out.println(parkingLot.searchCar(plateNumber2));
-        **/
+        System.out.println("The number of available lots is " + parkingLot.getavailableSpace());
+
+        //car re-enter
+        parkingLot.enter(car);
+        parkingLot.printParkedCarList();
+        System.out.println(parkingLot.searchCar(plateNumber1) ? "found " + plateNumber1 : "not found " + plateNumber1);
+
+        System.out.println("The number of available lots is " + parkingLot.getavailableSpace());
+
+
+        //car exit
+        parkingLot.exit(car);
+
+        parkingLot.printParkedCarList();
+        System.out.println(parkingLot.searchCar(plateNumber1) ? "found " + plateNumber1 : "not found " + plateNumber1);
+
+        System.out.println("The number of available lots is " + parkingLot.getavailableSpace());
+
+
     }
     
 }

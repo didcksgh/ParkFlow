@@ -1,4 +1,9 @@
 package src;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+
 public class Main {
     public static void main(String[] args) {
         int floor = 1;
@@ -11,7 +16,11 @@ public class Main {
         //car is created
         Vehicle car = new Vehicle("abc123");
         //car is entered
-        parkingLot.enter(car);
+        Clock entryTime = Clock.fixed(
+            Instant.parse("2026-11-05T10:00:00Z"),
+            ZoneOffset.UTC
+        );
+        parkingLot.enter(car, entryTime);
 
         //retrieve the list of parked car
         parkingLot.printParkedCarList();
@@ -22,29 +31,17 @@ public class Main {
         System.out.println("The number of available lots is " + parkingLot.getavailableSpace());
         
         //car exit
-        parkingLot.exit(car);
+        Clock exitTime = Clock.fixed(
+            Instant.parse("2026-11-05T10:30:00Z"),
+            ZoneOffset.UTC
+            );
+        long fee = parkingLot.exit(car, exitTime);
+        System.out.println("The total parking fee is " + fee);
 
         parkingLot.printParkedCarList();
         System.out.println(parkingLot.searchCar(plateNumber1) ? "found " + plateNumber1 : "not found " + plateNumber1);
 
         System.out.println("The number of available lots is " + parkingLot.getavailableSpace());
-
-        //car re-enter
-        parkingLot.enter(car);
-        parkingLot.printParkedCarList();
-        System.out.println(parkingLot.searchCar(plateNumber1) ? "found " + plateNumber1 : "not found " + plateNumber1);
-
-        System.out.println("The number of available lots is " + parkingLot.getavailableSpace());
-
-
-        //car exit
-        parkingLot.exit(car);
-
-        parkingLot.printParkedCarList();
-        System.out.println(parkingLot.searchCar(plateNumber1) ? "found " + plateNumber1 : "not found " + plateNumber1);
-
-        System.out.println("The number of available lots is " + parkingLot.getavailableSpace());
-
 
     }
     

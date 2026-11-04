@@ -1,4 +1,6 @@
 package src;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -12,6 +14,10 @@ public class ParkingLot {
     private int totalSpace;
     private Set<String> parkedCar;
     private Map<String, List<ParkingRecord>> records;
+    
+    private final static int GRACE_PERIOD = 30;
+    private final static int FARE = 1000;
+    private final static int MINUTES = 10;
 
     public ParkingLot(int totalFloor) {
         lot = new ParkingFloor[totalFloor];
@@ -61,7 +67,7 @@ public class ParkingLot {
         return new int[]{lot[idx].getFloor(), lot[idx].getSpace()};
     }
 
-    public void enter(Vehicle car) {
+    public void enter(Vehicle car, Clock entryTime) {
         String plateNumber = car.getPlateNumber();
 
         //check if the car previously left the parking lot
@@ -79,7 +85,8 @@ public class ParkingLot {
         if(!parkedCar.add(car.getPlateNumber())) {
             throw new IllegalStateException("Error: Same plate number detected!");
         }
-        ParkingRecord record = new ParkingRecord(Instant.now());
+        
+        ParkingRecord record = new ParkingRecord(entryTime);
 
         records.putIfAbsent(car.getPlateNumber(), new ArrayList<>());
         records.get(car.getPlateNumber()).add(record);
@@ -96,7 +103,7 @@ public class ParkingLot {
         }
     }
 
-    public void exit(Vehicle car) {
+    public long exit(Vehicle car, Clock exitTime) {
         //check if the car is in the parked car set
         if(!parkedCar.contains(car.getPlateNumber())) {
             throw new IllegalStateException("Error: The car is not detected");
@@ -109,10 +116,35 @@ public class ParkingLot {
             throw new IllegalStateException("Error: The car has no valid enter record");
 
         }
+
         //record the exit time
-        records.get(car.getPlateNumber()).getLast().setOut(Instant.now());
+        records.get(car.getPlateNumber()).getLast().setOut(exitTime);
+
+        //calculate the fee
+        ParkingRecord record = records.get(car.getPlateNumber()).getLast();
+        long fee = calculateFee(record.getEnter(), record.getOut());
 
         //remove the car from the parking car set
         parkedCar.remove(car.getPlateNumber());
+
+        return fee;
+    }
+
+    private long calculateFee(Instant in, Instant out) {
+        long min = Duration.between(in, out).toMinutes();
+
+        min -= GRACE_PERIOD;
+
+        if(min <= 0) {
+            return 0;
+        }
+        long remain = min % MINUTES;
+        long quo = min / MINUTES;
+
+        if(remain != 0) {
+            quo++;
+        }
+
+        return FARE * quo;
     }
 }

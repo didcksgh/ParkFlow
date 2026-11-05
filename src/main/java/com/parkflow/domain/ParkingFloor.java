@@ -1,4 +1,4 @@
-package com.parkflow;
+package com.parkflow.domain;
 public class ParkingFloor {
     private int floor;
     private int space;

@@ -1,10 +1,13 @@
-package com.parkflow;
+package com.parkflow.cli;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 
-public class Main {
+import com.parkflow.domain.ParkingLot;
+import com.parkflow.domain.Vehicle;
+
+public class ConsoleController {
     public static void main(String[] args) {
         int floor = 1;
         int space = 10;

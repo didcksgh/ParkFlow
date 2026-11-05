@@ -12,7 +12,6 @@ import java.util.Set;
 public class ParkingLot {
     private ParkingFloor[] lot;
     private int totalSpace;
-    private Set<String> parkedCar;
     private Map<String, List<ParkingRecord>> records;
     
     private final static int GRACE_PERIOD = 30;
@@ -25,13 +24,12 @@ public class ParkingLot {
         }
         lot = new ParkingFloor[totalFloor];
         this.totalSpace = 0;
-        parkedCar = new HashSet<>();
         records = new HashMap<>();
     }
 
     public void setFloorSpace(int floor, int space) {
         //check if any car is in the building
-        if(parkedCar.size() != 0) {
+        if(getavailableSpace() != totalSpace) {
             throw new IllegalStateException("Error: The building is not empty");
         }
         int idx = floor - 1;
@@ -63,7 +61,13 @@ public class ParkingLot {
     }
 
     public int getavailableSpace() {
-        return totalSpace - parkedCar.size();
+        int available = totalSpace;
+        for(List<ParkingRecord> record : records.values()) {
+            if(record.getLast().getOut() == null) {
+                available--;
+            }
+        }
+        return available;
     }
 
     public int[] getFloorInfo(int idx) {
@@ -81,14 +85,10 @@ public class ParkingLot {
             }
         }
         //check if there's a empty space
-        if(parkedCar.size() >= getTotalSpace()) {
+        if(getavailableSpace() <= 0) {
             throw new IllegalStateException("Error: There's no available parking lot");
         }
-        //check if there's a duplicate plate number
-        if(!parkedCar.add(car.getPlateNumber())) {
-            throw new IllegalStateException("Error: Same plate number detected!");
-        }
-        
+
         ParkingRecord record = new ParkingRecord(entryTime);
 
         records.putIfAbsent(car.getPlateNumber(), new ArrayList<>());
@@ -96,19 +96,23 @@ public class ParkingLot {
     }
 
     public boolean searchCar(String plateNumber) {
-        return parkedCar.contains(plateNumber);
+        return records.get(plateNumber) != null 
+        && records.get(plateNumber).getLast().getOut() == null;
     }
 
     public void printParkedCarList() {
         System.out.println("Cars currently parked in the building: ");
-        for(String number : parkedCar) {
-            System.out.println(number);
+        for(Map.Entry<String, List<ParkingRecord>> entry : records.entrySet()) {
+            if(entry.getValue().getLast().getOut() == null) {
+                System.out.println(entry.getKey());
+
+            } 
         }
     }
 
     public long exit(Vehicle car, Clock exitTime) {
         //check if the car is in the parked car set
-        if(!parkedCar.contains(car.getPlateNumber())) {
+        if(records.get(car.getPlateNumber()) == null) {
             throw new IllegalStateException("Error: The car is not detected");
         }
 
@@ -126,10 +130,6 @@ public class ParkingLot {
         //calculate the fee
         ParkingRecord record = records.get(car.getPlateNumber()).getLast();
         long fee = calculateFee(record.getEnter(), record.getOut());
-
-        //remove the car from the parking car set
-        parkedCar.remove(car.getPlateNumber());
-
         return fee;
     }
 

@@ -1,4 +1,4 @@
-package src;
+package com.parkflow;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -20,6 +20,9 @@ public class ParkingLot {
     private final static int MINUTES = 10;
 
     public ParkingLot(int totalFloor) {
+        if(totalFloor <= 0) {
+            throw new IllegalArgumentException("Error: Invalid total floor: " + totalFloor);
+        }
         lot = new ParkingFloor[totalFloor];
         this.totalSpace = 0;
         parkedCar = new HashSet<>();

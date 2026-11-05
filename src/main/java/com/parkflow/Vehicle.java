@@ -1,4 +1,4 @@
-package src;
+package com.parkflow;
 public class Vehicle {
     private String plateNumber;
 

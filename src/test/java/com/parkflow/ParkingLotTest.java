@@ -1,0 +1,303 @@
+package com.parkflow;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.time.Clock;
+import java.time.Instant;
+import java.time.ZoneOffset;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+class ParkingLotTest {
+    @Test 
+    void shouldParkVehicleSuccessfully() {
+        //Arrange
+        ParkingLot lot = new ParkingLot(1);
+        lot.setFloorSpace(1, 10);
+
+        Vehicle car = new Vehicle("ABC123");
+
+        Clock entryTime = Clock.fixed(
+            Instant.parse("2026-11-05T10:00:00Z"),
+            ZoneOffset.UTC
+        );
+
+        //Act
+        lot.enter(car, entryTime);
+
+        //Assert
+        assertTrue(lot.searchCar("ABC123"));
+    }
+
+    @Test
+    void shouldRejectVehicleWhenParkingLotIsFull() {
+        //Arrange
+        ParkingLot lot = new ParkingLot(1);
+        lot.setFloorSpace(1, 1);
+
+        Vehicle car1 = new Vehicle("ABC123");
+        Vehicle car2 = new Vehicle("ABC456");
+
+        Clock entryTime = Clock.fixed(
+            Instant.parse("2026-11-05T10:00:00Z"), 
+            ZoneOffset.UTC
+        );
+
+        //Act
+        lot.enter(car1, entryTime);
+        
+        //Assert
+        assertThrows(
+            IllegalStateException.class,
+            () -> lot.enter(car2, entryTime)
+        );
+        assertFalse(lot.searchCar("ABC456"));
+    }
+
+    @Test
+    void shouldExitVehicleSuccessfully() {
+        //Arrange
+        ParkingLot lot = new ParkingLot(1);
+        lot.setFloorSpace(1, 1);
+
+        Vehicle car = new Vehicle("ABC123");
+
+        Clock entryTime = Clock.fixed(
+            Instant.parse("2016-11-05T10:00:00Z"),
+            ZoneOffset.UTC
+        );
+
+        Clock exitTime = Clock.fixed(
+            Instant.parse("2016-11-05T10:41:00Z"),
+            ZoneOffset.UTC
+        );
+
+        //Act
+        lot.enter(car, entryTime);
+        long fee = lot.exit(car, exitTime);
+        
+        //Assert
+        assertEquals(
+            2000,
+            fee
+        );
+        assertFalse(lot.searchCar("ABC123"));
+        assertEquals(
+            1,
+            lot.getavailableSpace()
+        );
+    }
+
+    @Test 
+    void shouldRejectExitTimeEarlierThanEntryTime() {
+        //Arrange
+        ParkingLot lot = new ParkingLot(1);
+        lot.setFloorSpace(1, 1);
+
+        Vehicle car = new Vehicle("ABC123");
+
+        Clock entryTime = Clock.fixed(
+            Instant.parse("2016-11-05T10:00:00Z"),
+            ZoneOffset.UTC
+        );
+
+        Clock exitTime1 = Clock.fixed(
+            Instant.parse("2016-11-05T09:50:00Z"),
+            ZoneOffset.UTC
+        );
+        
+        Clock exitTime2 = Clock.fixed(
+            Instant.parse("2016-11-05T10:41:00Z"),
+            ZoneOffset.UTC
+        );
+
+        //Act
+        lot.enter(car, entryTime);
+        
+        //Assert
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> lot.exit(car, exitTime1)
+        );
+        assertTrue(lot.searchCar("ABC123"));
+        assertEquals(0, lot.getavailableSpace());
+
+        //Act
+        long fee = lot.exit(car, exitTime2);
+
+        //Assert
+        assertFalse(lot.searchCar("ABC123"));
+        assertEquals(2000, fee);
+        assertEquals(1, lot.getavailableSpace());
+    }
+
+    @ParameterizedTest 
+    @CsvSource ({
+        "29, 0, 0",
+        "30, 0, 0",
+        "30, 59, 0",
+        "31, 0, 1000",
+        "40, 0, 1000",
+        "40, 59, 1000",
+        "41, 0, 2000",
+        "50, 0, 2000",
+        "51, 0, 3000"
+    })
+    void shouldCalculateParkingFee(long minutes, long seconds, long expectedFee) {
+        //Arrange
+        ParkingLot lot = new ParkingLot(1);
+        lot.setFloorSpace(1, 1);
+
+        Vehicle car = new Vehicle("ABC123");
+        Instant entry = Instant.parse("2016-11-05T10:00:00Z");
+        Instant exit = entry.plusSeconds(seconds + 60 * minutes);
+
+        Clock entryTime = Clock.fixed(
+            entry,
+            ZoneOffset.UTC
+        );
+
+        Clock exitTime = Clock.fixed(
+            exit,
+            ZoneOffset.UTC
+        );
+
+        //Action
+        lot.enter(car, entryTime);
+        long fee = lot.exit(car, exitTime);
+
+        //Assert
+        assertEquals(expectedFee, fee);
+    }
+    @Test 
+    void shouldAllowVehicleToReenterAfterExit() {
+        //Arrange
+        ParkingLot lot = new ParkingLot(1);
+        lot.setFloorSpace(1, 1);
+
+        Vehicle car = new Vehicle("ABC123");
+        Clock entryTime1 = Clock.fixed(
+            Instant.parse("2016-11-05T10:00:00Z"),
+            ZoneOffset.UTC
+        );
+
+        Clock exitTime1 = Clock.fixed(
+            Instant.parse("2016-11-05T10:41:00Z"),
+            ZoneOffset.UTC
+        );
+
+        Clock entryTime2 = Clock.fixed(
+            Instant.parse("2016-11-05T11:00:00Z"),
+            ZoneOffset.UTC
+        );
+
+        Clock exitTime2 = Clock.fixed(
+            Instant.parse("2016-11-05T11:20:00Z"),
+            ZoneOffset.UTC
+        );
+
+        //Act
+        lot.enter(car, entryTime1);
+        long fee1 = lot.exit(car, exitTime1);
+
+        //Assert
+        assertFalse(lot.searchCar("ABC123"));
+        assertEquals(2000, fee1);
+        assertEquals(1, lot.getavailableSpace());
+
+        //Act
+        lot.enter(car, entryTime2);
+
+        //Assert
+        assertTrue(lot.searchCar("ABC123"));
+        assertEquals(0, lot.getavailableSpace());
+
+        //Act
+        long fee2 = lot.exit(car, exitTime2);
+
+        //Assert
+        assertFalse(lot.searchCar("ABC123"));
+        assertEquals(0, fee2);
+        assertEquals(1, lot.getavailableSpace());
+    }
+
+    @Test
+    void shouldUpdateFloorCapacity() {
+        //Arrange
+        ParkingLot lot = new ParkingLot(1);
+        lot.setFloorSpace(1, 1);
+
+        //Act
+        lot.setFloorSpace(1, 15);
+
+        //Assert
+        assertEquals(15, lot.getTotalSpace());
+    }
+
+    @Test
+    void shouldRejectInvalidTotalFloor() {
+        //Assert
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> new ParkingLot(0)
+        );
+    }
+
+    @ParameterizedTest 
+    @CsvSource ({
+        "2, 1",
+        "-1, 1"
+    })
+    void shouldRejectInvalidFloorNumber(int floor, int space) {
+        //Arrange
+        ParkingLot lot = new ParkingLot(1);
+        
+        //Assert
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> lot.setFloorSpace(floor, space)
+        );
+    }
+
+    @Test 
+    void shouldRejectNegativeCapacity() {
+        //Arrange
+        ParkingLot lot = new ParkingLot(1);
+        
+        //Assert
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> lot.setFloorSpace(1, -1)
+        );
+        assertEquals(0, lot.getTotalSpace());
+    }
+
+    @Test 
+    void shouldRejectCapacityChangeWhenOccupied() {
+        //Arrange
+        ParkingLot lot = new ParkingLot(1);
+        lot.setFloorSpace(1, 1);
+
+        Vehicle car = new Vehicle("ABC123");
+
+        Clock entryTime = Clock.fixed(
+            Instant.parse("2026-11-05T10:00:00Z"),
+            ZoneOffset.UTC
+        );
+
+        //Act
+        lot.enter(car, entryTime);
+
+        //Assert
+        assertThrows(
+            IllegalStateException.class,
+            () -> lot.setFloorSpace(1, 2)
+        );
+        assertEquals(1, lot.getTotalSpace());
+    }
+}

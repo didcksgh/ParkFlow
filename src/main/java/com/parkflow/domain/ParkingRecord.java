@@ -1,4 +1,4 @@
-package com.parkflow;
+package com.parkflow.domain;
 import java.time.Clock;
 import java.time.Instant;
 

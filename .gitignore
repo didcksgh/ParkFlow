@@ -6,3 +6,6 @@ target/
 
 ### macOS ###
 .DS_Store
+
+### example ###
+/src/main/java/com/parkflow/example/

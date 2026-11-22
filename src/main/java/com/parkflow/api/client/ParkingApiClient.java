@@ -25,6 +25,29 @@ public class ParkingApiClient {
         this.baseUri = baseUri;
     }
 
+    private ParkingApiException buildApiException(HttpResponse<String> response) {
+        int status = response.statusCode();
+
+        if(status == 400 || status == 404 || status == 409) {
+            ErrorResponse err = jsonMapper.readValue(
+                response.body(), 
+                ErrorResponse.class
+            );
+
+            return new ParkingApiException(
+                status,
+                err.errorCode(),
+                err.msg()
+            );
+        }
+        return new ParkingApiException(
+            status,
+            "UNEXPECTED_HTTP_RESPONSE",
+            "Unexpected http response: " + status
+        );
+
+    }
+
     public SpaceSummaryResponse getSpaceSummary(int lotId) 
         throws ParkingApiException, IOException, InterruptedException{
 
@@ -48,26 +71,7 @@ public class ParkingApiClient {
 
         }
 
-        //expected error
-        if(status == 400 || status == 404 || status == 409) {
-            ErrorResponse err = jsonMapper.readValue(
-                response.body(), 
-                ErrorResponse.class
-            );
-
-            throw new ParkingApiException(
-                status,
-                err.errorCode(),
-                err.msg()
-            );
-        }
-
-        //unexpected error
-        throw new ParkingApiException(
-            status,
-            "UNEXPECTED_HTTP_RESPONSE",
-            "Unexpected http response: " + status
-        );
+        throw buildApiException(response);
     }
 
     public VehicleEntryResponse enterVehicle(int lotId, VehicleEntryRequest entryRequest) 
@@ -77,6 +81,7 @@ public class ParkingApiClient {
         
         HttpRequest request = HttpRequest.newBuilder()
             .uri(baseUri.resolve("/lots/" + lotId + "/parking_sessions"))
+            .header("Content-Type", "application/json")
             .POST(HttpRequest.BodyPublishers.ofString(json))
             .build();
         
@@ -94,24 +99,7 @@ public class ParkingApiClient {
             );
         }
 
-        if(status == 400 || status == 404 || status == 409) {
-            ErrorResponse err = jsonMapper.readValue(
-                response.body(), 
-                ErrorResponse.class
-            );
-
-            throw new ParkingApiException(
-                status, 
-                err.errorCode(),
-                err.msg()
-            );
-        }
-
-        throw new ParkingApiException(
-            status,
-            "UNEXPECTED_HTTP_RESPONSE",
-            "Unexpected http response: " + status
-        );
+        throw buildApiException(response);
     }
     
 }

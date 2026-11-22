@@ -8,6 +8,8 @@ import java.net.http.HttpResponse;
 
 import com.parkflow.api.dto.ErrorResponse;
 import com.parkflow.api.dto.SpaceSummaryResponse;
+import com.parkflow.api.dto.VehicleEntryRequest;
+import com.parkflow.api.dto.VehicleEntryResponse;
 import com.parkflow.api.exception.ParkingApiException;
 
 import tools.jackson.databind.json.JsonMapper;
@@ -64,7 +66,51 @@ public class ParkingApiClient {
         throw new ParkingApiException(
             status,
             "UNEXPECTED_HTTP_RESPONSE",
-            "Unexoected http response: " + status
+            "Unexpected http response: " + status
+        );
+    }
+
+    public VehicleEntryResponse enterVehicle(int lotId, VehicleEntryRequest entryRequest) 
+        throws ParkingApiException, IOException, InterruptedException{
+
+        String json = jsonMapper.writeValueAsString(entryRequest);
+        
+        HttpRequest request = HttpRequest.newBuilder()
+            .uri(baseUri.resolve("/lots/" + lotId + "/parking_sessions"))
+            .POST(HttpRequest.BodyPublishers.ofString(json))
+            .build();
+        
+        HttpResponse<String> response = httpClient.send(
+            request,
+            HttpResponse.BodyHandlers.ofString()
+        );
+
+        int status = response.statusCode();
+
+        if(status == 201) {
+            return jsonMapper.readValue(
+                response.body(), 
+                VehicleEntryResponse.class
+            );
+        }
+
+        if(status == 400 || status == 404 || status == 409) {
+            ErrorResponse err = jsonMapper.readValue(
+                response.body(), 
+                ErrorResponse.class
+            );
+
+            throw new ParkingApiException(
+                status, 
+                err.errorCode(),
+                err.msg()
+            );
+        }
+
+        throw new ParkingApiException(
+            status,
+            "UNEXPECTED_HTTP_RESPONSE",
+            "Unexpected http response: " + status
         );
     }
     

@@ -23,13 +23,11 @@ public class ParkingApiClient {
         this.baseUri = baseUri;
     }
 
-    public SpaceSummaryResponse getSpaceSummary(long lotId) 
+    public SpaceSummaryResponse getSpaceSummary(int lotId) 
         throws ParkingApiException, IOException, InterruptedException{
 
         HttpRequest request = HttpRequest.newBuilder()
             .uri(baseUri.resolve("/lots/" + lotId + "/space/summary"))
-            .header("Content-Type", "application/json")
-            .header("x-mock-response-name", "SpaceSummary_404_LotNotFound")
             .GET()
             .build();
 

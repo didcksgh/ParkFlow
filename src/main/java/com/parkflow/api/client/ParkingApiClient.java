@@ -5,14 +5,17 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.util.List;
 
 import com.parkflow.api.dto.ErrorResponse;
+import com.parkflow.api.dto.ParkingSessionResponse;
 import com.parkflow.api.dto.SpaceSummaryResponse;
 import com.parkflow.api.dto.VehicleEntryRequest;
 import com.parkflow.api.dto.VehicleEntryResponse;
 import com.parkflow.api.dto.VehicleExitResponse;
 import com.parkflow.api.exception.ParkingApiException;
 
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
 
 public class ParkingApiClient {
@@ -122,6 +125,31 @@ public class ParkingApiClient {
             return jsonMapper.readValue(
                 response.body(), 
                 VehicleExitResponse.class
+            );
+        }
+
+        throw buildApiException(response);
+    }
+
+    public ParkingSessionResponse getParkingSession(int lotId, long sessionId) 
+        throws ParkingApiException, IOException, InterruptedException{
+        
+        HttpRequest request = HttpRequest.newBuilder()
+            .uri(baseUri.resolve("/lots/" + lotId + "/parking_sessions/" + sessionId))
+            .GET()
+            .build();
+
+        HttpResponse<String> response = httpClient.send(
+            request,
+            HttpResponse.BodyHandlers.ofString()
+        );
+
+        int status = response.statusCode();
+
+        if(status == 200) {
+            return jsonMapper.readValue(
+                response.body(), 
+                ParkingSessionResponse.class
             );
         }
 

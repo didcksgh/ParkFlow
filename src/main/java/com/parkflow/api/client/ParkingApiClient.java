@@ -7,6 +7,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.List;
 
 import com.parkflow.api.dto.ErrorResponse;
@@ -59,6 +60,7 @@ public class ParkingApiClient {
 
         HttpRequest request = HttpRequest.newBuilder()
             .uri(baseUri.resolve("/lots/" + lotId + "/space/summary"))
+            .timeout(Duration.ofSeconds(5))
             .GET()
             .build();
 
@@ -88,6 +90,7 @@ public class ParkingApiClient {
         HttpRequest request = HttpRequest.newBuilder()
             .uri(baseUri.resolve("/lots/" + lotId + "/parking_sessions"))
             .header("Content-Type", "application/json")
+            .timeout(Duration.ofSeconds(5))
             .POST(HttpRequest.BodyPublishers.ofString(json))
             .build();
         
@@ -113,6 +116,7 @@ public class ParkingApiClient {
         
         HttpRequest request = HttpRequest.newBuilder()
             .uri(baseUri.resolve("/lots/" + lotId + "/parking_sessions/" + sessionId + "/exit"))
+            .timeout(Duration.ofSeconds(5))
             .POST(HttpRequest.BodyPublishers.noBody())
             .build();
 
@@ -138,6 +142,7 @@ public class ParkingApiClient {
         
         HttpRequest request = HttpRequest.newBuilder()
             .uri(baseUri.resolve("/lots/" + lotId + "/parking_sessions/" + sessionId))
+            .timeout(Duration.ofSeconds(5))
             .GET()
             .build();
 
@@ -167,6 +172,7 @@ public class ParkingApiClient {
         );
         HttpRequest request = HttpRequest.newBuilder()
             .uri(baseUri.resolve("/lots/" + lotId + "/parking_sessions?plate_number=" + encodedPlateNumber))
+            .timeout(Duration.ofSeconds(5))
             .GET()
             .build();
 

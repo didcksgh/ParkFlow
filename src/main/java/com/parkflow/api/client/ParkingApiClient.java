@@ -2,9 +2,11 @@ package com.parkflow.api.client;
 
 import java.io.IOException;
 import java.net.URI;
+import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 import com.parkflow.api.dto.ErrorResponse;
@@ -150,6 +152,35 @@ public class ParkingApiClient {
             return jsonMapper.readValue(
                 response.body(), 
                 ParkingSessionResponse.class
+            );
+        }
+
+        throw buildApiException(response);
+    }
+
+    public List<ParkingSessionResponse> getParkingHistory(int lotId, String plateNumber)
+        throws ParkingApiException, IOException, InterruptedException {
+        
+        String encodedPlateNumber = URLEncoder.encode(
+            plateNumber,
+            StandardCharsets.UTF_8
+        );
+        HttpRequest request = HttpRequest.newBuilder()
+            .uri(baseUri.resolve("/lots/" + lotId + "/parking_sessions?plate_number=" + encodedPlateNumber))
+            .GET()
+            .build();
+
+        HttpResponse<String> response = httpClient.send(
+            request, 
+            HttpResponse.BodyHandlers.ofString()
+        );
+
+        int status = response.statusCode();
+
+        if(status == 200) {
+            return jsonMapper.readValue(
+                response.body(), 
+                new TypeReference<List<ParkingSessionResponse>>() {}
             );
         }
 

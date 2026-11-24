@@ -1,5 +1,3 @@
 package com.parkflow.api.dto;
 
-public class VehicleEntryResponse {
-    
-}
+public record VehicleEntryResponse(int lotId, long sessionId) {}

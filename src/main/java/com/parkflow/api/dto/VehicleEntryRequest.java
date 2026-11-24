@@ -1,5 +1,3 @@
 package com.parkflow.api.dto;
 
-public class VehicleEntryRequest {
-    
-}
+public record VehicleEntryRequest(String plateNumber) {}

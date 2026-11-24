@@ -26,7 +26,6 @@ ParkFlow V2 exposes parking-space availability, vehicle entry and exit, and park
 
 | Method | Endpoint | Purpose |
 |---|---|---|
-| `GET` | `/lots/{lot_id}/space/available` | Get the number of available spaces |
 | `GET` | `/lots/{lot_id}/space/summary` | Get total, occupied, and available space counts |
 | `POST` | `/lots/{lot_id}/parking_sessions` | Create a new parking session (vehicle entry) |
 | `POST` | `/lots/{lot_id}/parking_sessions/{session_id}/exit` | Complete a vehicle exit |
@@ -35,13 +34,13 @@ ParkFlow V2 exposes parking-space availability, vehicle entry and exit, and park
 
 ---
 
-## 2. Get available parking spaces
+## 2. Get parking-space summary
 
 ### 2.1 Overview
 
 - **Method:** `GET`
-- **Endpoint:** `/lots/{lot_id}/space/available`
-- **Description:** Return the number of parking spaces currently available in the specified lot.
+- **Endpoint:** `/lots/{lot_id}/space/summary`
+- **Description:** Return the total, occupied, and available space counts for a lot.
 
 ### 2.2 Path parameters
 
@@ -57,58 +56,6 @@ ParkFlow V2 exposes parking-space availability, vehicle entry and exit, and park
 ### 2.4 Success response
 
 - **HTTP status:** `200 OK`
-- **Response DTO:** `SpaceAvailableResponse`
-
-```json
-{
-  "available_space_count": 35
-}
-```
-
-A full lot returns `200 OK` with `"available_space_count": 0`.
-
-### 2.5 Error responses
-
-| HTTP status | `error_code` | Condition |
-|---|---|---|
-| `404 Not Found` | `PARKING_LOT_NOT_FOUND` | The requested lot does not exist |
-
-```json
-{
-  "error_code": "PARKING_LOT_NOT_FOUND",
-  "msg": "Parking lot with ID 999 was not found."
-}
-```
-
-### 2.6 Business rules
-
-- `available_space_count` must be between `0` and `total_space_count`, inclusive.
-- A full parking lot is not a missing resource.
-
----
-
-## 3. Get parking-space summary
-
-### 3.1 Overview
-
-- **Method:** `GET`
-- **Endpoint:** `/lots/{lot_id}/space/summary`
-- **Description:** Return the total, occupied, and available space counts for a lot.
-
-### 3.2 Path parameters
-
-| Parameter | Java type | Required | Description |
-|---|---|---|---|
-| `lot_id` | `int` | Yes | ID of the parking lot |
-
-### 3.3 Request
-
-- **Request body:** None
-- **Query parameters:** None
-
-### 3.4 Success response
-
-- **HTTP status:** `200 OK`
 - **Response DTO:** `SpaceSummaryResponse`
 
 ```json
@@ -119,37 +66,38 @@ A full lot returns `200 OK` with `"available_space_count": 0`.
 }
 ```
 
-### 3.5 Error responses
+### 2.5 Error responses
 
 | HTTP status | `error_code` | Condition |
 |---|---|---|
 | `404 Not Found` | `PARKING_LOT_NOT_FOUND` | The requested lot does not exist |
 
-### 3.6 Business rules
+### 2.6 Business rules
 
 - `total_space_count = occupied_space_count + available_space_count`.
 - All three counts must be nonnegative.
 - `occupied_space_count` and `available_space_count` must not exceed `total_space_count`.
+- A full, existing lot returns `200 OK` with `available_space_count` equal to `0` (not `404 Not Found`).
 - The server should avoid storing redundant derived state where possible. For example, available spaces may be calculated as `total - occupied`.
 - Concurrent entry/exit operations must not violate these invariants; the implementation strategy is addressed in Phase 3.
 
 ---
 
-## 4. Create parking session (vehicle entry)
+## 3. Create parking session (vehicle entry)
 
-### 4.1 Overview
+### 3.1 Overview
 
 - **Method:** `POST`
 - **Endpoint:** `/lots/{lot_id}/parking_sessions`
 - **Description:** Register a vehicle's entry by creating a new parking session.
 
-### 4.2 Path parameters
+### 3.2 Path parameters
 
 | Parameter | Java type | Required | Description |
 |---|---|---|---|
 | `lot_id` | `int` | Yes | ID of the parking lot |
 
-### 4.3 Request
+### 3.3 Request
 
 - **Content-Type:** `application/json`
 - **Request DTO:** `VehicleEntryRequest`
@@ -167,7 +115,7 @@ A full lot returns `200 OK` with `"available_space_count": 0`.
 
 The client does not provide `session_id` or `entry_time`.
 
-### 4.4 Success response
+### 3.4 Success response
 
 - **HTTP status:** `201 Created`
 - **Response DTO:** `VehicleEntryResponse`
@@ -185,7 +133,7 @@ The client does not provide `session_id` or `entry_time`.
 | `lot_id` | `int` | Lot containing the new session |
 | `session_id` | `long` | Server-generated identifier within that lot |
 
-### 4.5 Error responses
+### 3.5 Error responses
 
 | HTTP status | `error_code` | Condition |
 |---|---|---|
@@ -212,7 +160,7 @@ Example — lot full:
 }
 ```
 
-### 4.6 Business rules
+### 3.6 Business rules
 
 - The server records the entry time when the entry is accepted.
 - A new visit creates a **new session**, even for a previously seen plate number.
@@ -222,29 +170,29 @@ Example — lot full:
 
 ---
 
-## 5. Exit parking session
+## 4. Exit parking session
 
-### 5.1 Overview
+### 4.1 Overview
 
 - **Method:** `POST`
 - **Endpoint:** `/lots/{lot_id}/parking_sessions/{session_id}/exit`
 - **Description:** Complete exit for an active session and return the final duration and parking fee.
 
-### 5.2 Path parameters
+### 4.2 Path parameters
 
 | Parameter | Java type | Required | Description |
 |---|---|---|---|
 | `lot_id` | `int` | Yes | ID of the parking lot |
 | `session_id` | `long` | Yes | Lot-specific session ID |
 
-### 5.3 Request
+### 4.3 Request
 
 - **Request body:** None
 - **Query parameters:** None
 
 The server retrieves the plate and entry timestamp from the session and determines the exit timestamp.
 
-### 5.4 Success response
+### 4.4 Success response
 
 - **HTTP status:** `200 OK`
 - **Response DTO:** `VehicleExitResponse`
@@ -261,7 +209,7 @@ The server retrieves the plate and entry timestamp from the session and determin
 | `parking_duration_min` | `long` | Calculated parking duration in whole minutes; `>= 0` |
 | `parking_fee_krw` | `long` | Calculated fee in KRW; `>= 0` |
 
-### 5.5 Error responses
+### 4.5 Error responses
 
 | HTTP status | `error_code` | Condition |
 |---|---|---|
@@ -278,7 +226,7 @@ Example — already exited:
 }
 ```
 
-### 5.6 Business rules
+### 4.6 Business rules
 
 - A successful exit closes the session, records its exit time, and calculates its final fee.
 - Repeating an exit for a closed session returns `409 Conflict` and **must not change** the existing `exit_time` or `parking_fee_krw`.
@@ -287,27 +235,27 @@ Example — already exited:
 
 ---
 
-## 6. Get one parking session
+## 5. Get one parking session
 
-### 6.1 Overview
+### 5.1 Overview
 
 - **Method:** `GET`
 - **Endpoint:** `/lots/{lot_id}/parking_sessions/{session_id}`
 - **Description:** Retrieve an individual parking session, active or closed.
 
-### 6.2 Path parameters
+### 5.2 Path parameters
 
 | Parameter | Java type | Required | Description |
 |---|---|---|---|
 | `lot_id` | `int` | Yes | ID of the parking lot |
 | `session_id` | `long` | Yes | Lot-specific session ID |
 
-### 6.3 Request
+### 5.3 Request
 
 - **Request body:** None
 - **Query parameters:** None
 
-### 6.4 Success response
+### 5.4 Success response
 
 - **HTTP status:** `200 OK`
 - **Response DTO:** `ParkingSessionResponse`
@@ -344,14 +292,14 @@ Example — closed session:
 | `exit_time` | `Instant` | Yes | Actual exit timestamp, if closed |
 | `parking_fee_krw` | `Long` | Yes | Final fee, if calculated |
 
-### 6.5 Error responses
+### 5.5 Error responses
 
 | HTTP status | `error_code` | Condition |
 |---|---|---|
 | `404 Not Found` | `PARKING_LOT_NOT_FOUND` | The specified lot does not exist |
 | `404 Not Found` | `PARKING_SESSION_NOT_FOUND` | The specified session does not exist within the lot |
 
-### 6.6 Business rules
+### 5.6 Business rules
 
 - Both active and closed sessions may be retrieved.
 - `lot_id` is omitted from the body because the request URI already establishes the lot context.
@@ -359,27 +307,27 @@ Example — closed session:
 
 ---
 
-## 7. Get parking-session history by plate
+## 6. Get parking-session history by plate
 
-### 7.1 Overview
+### 6.1 Overview
 
 - **Method:** `GET`
 - **Endpoint:** `/lots/{lot_id}/parking_sessions?plate_number={plate_number}`
 - **Description:** Retrieve all sessions for a particular plate number in the specified lot.
 
-### 7.2 Path and query parameters
+### 6.2 Path and query parameters
 
 | Parameter | Location | Java type | Required | Description |
 |---|---|---|---|---|
 | `lot_id` | Path | `int` | Yes | ID of the parking lot |
 | `plate_number` | Query | `String` | Yes | Plate number to search; use URL encoding in actual HTTP requests |
 
-### 7.3 Request
+### 6.3 Request
 
 - **Request body:** None
 - **Example URI:** `/lots/1/parking_sessions?plate_number=123가4567` (shown unescaped for readability)
 
-### 7.4 Success response
+### 6.4 Success response
 
 - **HTTP status:** `200 OK`
 - **Response shape:** JSON array of `ParkingSessionResponse` objects (`List<ParkingSessionResponse>` in Java)
@@ -409,14 +357,14 @@ When the lot exists but no sessions match, return `200 OK` with an empty array:
 []
 ```
 
-### 7.5 Error responses
+### 6.5 Error responses
 
 | HTTP status | `error_code` | Condition |
 |---|---|---|
 | `400 Bad Request` | `PLATE_NUMBER_INVALID` | Required query parameter is missing or violates the V2 plate format |
 | `404 Not Found` | `PARKING_LOT_NOT_FOUND` | The specified lot does not exist |
 
-### 7.6 Business rules
+### 6.6 Business rules
 
 - A single plate can have multiple historical sessions, but no more than one active session in the same lot.
 - Each returned session includes `session_id` so the client can request an individual record afterward.
@@ -425,7 +373,7 @@ When the lot exists but no sessions match, return `200 OK` with an empty array:
 
 ---
 
-## 8. Shared error response
+## 7. Shared error response
 
 All documented business and validation errors use the same JSON structure. The HTTP status is part of the HTTP response; it does **not** need to be duplicated inside the JSON body.
 
@@ -443,7 +391,7 @@ All documented business and validation errors use the same JSON structure. The H
 }
 ```
 
-### 8.1 Error catalog
+### 7.1 Error catalog
 
 | HTTP status | Error code | Meaning |
 |---|---|---|
@@ -458,7 +406,7 @@ Clients should branch on `error_code` (and HTTP status), **not** on the exact En
 
 ---
 
-## 9. DTO summary
+## 8. DTO summary
 
 | DTO | JSON fields | Java field types |
 |---|---|---|
@@ -466,13 +414,12 @@ Clients should branch on `error_code` (and HTTP status), **not** on the exact En
 | `VehicleEntryResponse` | `lot_id`, `session_id` | `int`, `long` |
 | `VehicleExitResponse` | `parking_duration_min`, `parking_fee_krw` | `long`, `long` |
 | `ParkingSessionResponse` | `session_id`, `plate_number`, `entry_time`, `exit_time`, `parking_fee_krw` | `long`, `String`, `Instant`, `Instant`, `Long` |
-| `SpaceAvailableResponse` | `available_space_count` | `int` |
 | `SpaceSummaryResponse` | `total_space_count`, `occupied_space_count`, `available_space_count` | `int`, `int`, `int` |
 | `ErrorResponse` | `error_code`, `msg` | `String`, `String` |
 
 > **Design note:** Validation annotations belong primarily on external request inputs. A response DTO's correctness is enforced by server logic and tested independently. Java primitive IDs and result counts cannot be `null`, but the server must still ensure they satisfy business constraints.
 
-## 10. Scope and implementation notes
+## 9. Scope and implementation notes
 
 - **Phase 1:** Finalize this API contract and the architecture.
 - **Phase 2:** Use Postman Mock Server and Java `HttpClient` to exercise requests and responses.
@@ -482,10 +429,9 @@ Clients should branch on `error_code` (and HTTP status), **not** on the exact En
 
 This contract specifies externally visible behavior rather than Spring Boot implementation details. Internal class naming, storage structures, and validation mechanism can change without breaking clients as long as the contract is preserved.
 
+## 10. Architecture Design
 
-## 11. Architecture Design
-
-### 11.1 Architecture Overview
+### 10.1 Architecture Overview
 
 ParkFlow V2 uses a client-server architecture.
 
@@ -494,25 +440,38 @@ The console application communicates with the Spring Boot server through REST AP
 The server is responsible for managing parking data, validating requests, and enforcing business rules.
 
 ```mermaid
+
 flowchart TD
+
     subgraph Client["Client — Console Application"]
+
         A[ConsoleController]
+
         B[ParkingApiClient]
+
         A --> B
+
     end
 
     subgraph Server["Server — Spring Boot"]
+
         C[ParkingRestController]
+
         D[ParkingService]
+
         E[ParkingLot / Domain]
+
         C --> D
+
         D --> E
+
     end
 
     B <-->|HTTP / JSON| C
+
 ```
 
-### 11.2 Component Responsibilities
+### 10.2 Component Responsibilities
 
 | Component | Responsibility |
 |---|---|
@@ -522,7 +481,7 @@ flowchart TD
 | ParkingService | Coordinates parking operations and application-level business rules |
 | ParkingLot / Domain | Maintains parking state and enforces domain rules |
 
-### 11.3 Request Flow
+### 10.3 Request Flow
 
 1. The user selects an operation through ConsoleController.
 2. ConsoleController calls ParkingApiClient.
@@ -533,7 +492,7 @@ flowchart TD
 7. The server returns an HTTP response with the appropriate status code and JSON body.
 8. ParkingApiClient processes the response, and ConsoleController displays the result.
 
-### 11.4 Design Principles
+### 10.4 Design Principles
 
 - **Separation of Concerns:** Each component has a clearly defined responsibility.
 - **Server-Side State:** Parking data is managed by the server, not the console client.

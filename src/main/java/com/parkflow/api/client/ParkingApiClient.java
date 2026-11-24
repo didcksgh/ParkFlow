@@ -25,6 +25,7 @@ public class ParkingApiClient {
     private final HttpClient httpClient;
     private final JsonMapper jsonMapper;
     private final URI baseUri;
+    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(5);
 
     public ParkingApiClient(HttpClient httpClient, JsonMapper jsonMapper, URI baseUri) {
         this.httpClient = httpClient;
@@ -60,7 +61,7 @@ public class ParkingApiClient {
 
         HttpRequest request = HttpRequest.newBuilder()
             .uri(baseUri.resolve("/lots/" + lotId + "/space/summary"))
-            .timeout(Duration.ofSeconds(5))
+            .timeout(REQUEST_TIMEOUT)
             .GET()
             .build();
 
@@ -90,7 +91,7 @@ public class ParkingApiClient {
         HttpRequest request = HttpRequest.newBuilder()
             .uri(baseUri.resolve("/lots/" + lotId + "/parking_sessions"))
             .header("Content-Type", "application/json")
-            .timeout(Duration.ofSeconds(5))
+            .timeout(REQUEST_TIMEOUT)
             .POST(HttpRequest.BodyPublishers.ofString(json))
             .build();
         
@@ -116,7 +117,7 @@ public class ParkingApiClient {
         
         HttpRequest request = HttpRequest.newBuilder()
             .uri(baseUri.resolve("/lots/" + lotId + "/parking_sessions/" + sessionId + "/exit"))
-            .timeout(Duration.ofSeconds(5))
+            .timeout(REQUEST_TIMEOUT)
             .POST(HttpRequest.BodyPublishers.noBody())
             .build();
 
@@ -142,7 +143,7 @@ public class ParkingApiClient {
         
         HttpRequest request = HttpRequest.newBuilder()
             .uri(baseUri.resolve("/lots/" + lotId + "/parking_sessions/" + sessionId))
-            .timeout(Duration.ofSeconds(5))
+            .timeout(REQUEST_TIMEOUT)
             .GET()
             .build();
 
@@ -172,7 +173,7 @@ public class ParkingApiClient {
         );
         HttpRequest request = HttpRequest.newBuilder()
             .uri(baseUri.resolve("/lots/" + lotId + "/parking_sessions?plate_number=" + encodedPlateNumber))
-            .timeout(Duration.ofSeconds(5))
+            .timeout(REQUEST_TIMEOUT)
             .GET()
             .build();
 

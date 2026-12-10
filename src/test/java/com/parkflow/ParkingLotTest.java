@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
+import com.parkflow.domain.ParkingExitResult;
 import com.parkflow.domain.ParkingLot;
 import com.parkflow.domain.ParkingSessionSnapshot;
 import com.parkflow.domain.Vehicle;
@@ -362,9 +363,10 @@ class ParkingLotTest {
             ZoneOffset.UTC
         );
 
-        long fee = lot.exit(sessionId, exitClock);
+        ParkingExitResult result = lot.exit(sessionId, exitClock);
 
-        assertEquals(7000L, fee);
+        assertEquals(7000L, result.parkingFeeKrw());
+        assertEquals(95L, result.parkingDurationMin());
 
         ParkingSessionSnapshot snapShot = lot.getParkingSession(sessionId);
 
@@ -408,9 +410,10 @@ class ParkingLotTest {
             ZoneOffset.UTC
         );
 
-        long fee = lot.exit(sessionId, exitClock);
+        ParkingExitResult result = lot.exit(sessionId, exitClock);
 
-        assertEquals(7000L, fee);
+        assertEquals(7000L, result.parkingFeeKrw());
+        assertEquals(95L, result.parkingDurationMin());
 
         ParkingSessionSnapshot snapShotAfterExit = lot.getParkingSession(sessionId);
 

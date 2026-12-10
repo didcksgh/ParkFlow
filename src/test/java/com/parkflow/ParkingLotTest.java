@@ -2,18 +2,25 @@ package com.parkflow;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.NoSuchElementException;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 
 import com.parkflow.domain.ParkingLot;
+import com.parkflow.domain.ParkingSessionSnapshot;
 import com.parkflow.domain.Vehicle;
 
 class ParkingLotTest {
@@ -302,5 +309,160 @@ class ParkingLotTest {
             () -> lot.setFloorSpace(1, 2)
         );
         assertEquals(1, lot.getTotalSpace());
+    }
+
+    @Test
+    void getParkingSession_returnsActiveSession() {
+        ParkingLot lot = new ParkingLot(1);
+        lot.setFloorSpace(1, 10);
+
+        Clock entryClock = Clock.fixed(
+            Instant.parse("2026-11-05T10:00:00Z"),
+            ZoneOffset.UTC
+        );
+
+        long sessionId = lot.enter(
+            new Vehicle("123가4567"),
+            entryClock
+        );
+
+        ParkingSessionSnapshot snapShot = lot.getParkingSession(sessionId);
+
+        assertEquals(sessionId, snapShot.sessionId());
+        assertEquals("123가4567", snapShot.plateNumber());
+        assertEquals(Instant.now(entryClock), snapShot.entryTime());
+        assertNull(snapShot.exitTime());
+        assertNull(snapShot.parkingFeeKrw());
+    }
+
+    @Test
+    void getParkingSession_returnsClosedSession() {
+        ParkingLot lot = new ParkingLot(1);
+        lot.setFloorSpace(1, 10);
+
+        Clock entryClock = Clock.fixed(
+            Instant.parse("2026-11-05T10:00:00Z"),
+            ZoneOffset.UTC
+        );
+
+        long sessionId = lot.enter(
+            new Vehicle("123가4567"),
+            entryClock
+        );
+
+        Clock exitClock = Clock.fixed(
+            Instant.parse("2026-11-05T11:35:00Z"), 
+            ZoneOffset.UTC
+        );
+
+        long fee = lot.exit(sessionId, exitClock);
+
+        assertEquals(7000L, fee);
+
+        ParkingSessionSnapshot snapShot = lot.getParkingSession(sessionId);
+
+        assertEquals(sessionId, snapShot.sessionId());
+        assertEquals("123가4567", snapShot.plateNumber());
+        assertEquals(Instant.now(entryClock), snapShot.entryTime());
+        assertEquals(Instant.now(exitClock), snapShot.exitTime());
+        assertEquals(Long.valueOf(7000L), snapShot.parkingFeeKrw());
+    }
+
+    @Test
+    void getParkingSession_throwsException_whenNotFound() {
+        ParkingLot lot = new ParkingLot(1);
+        lot.setFloorSpace(1,10);
+        assertThrows(
+            NoSuchElementException.class, 
+            () -> lot.getParkingSession(999L)
+        );
+
+    }
+
+    @Test
+    void getParkingSession_returnsIndependentSnapshot() {
+        ParkingLot lot = new ParkingLot(1);
+        lot.setFloorSpace(1, 10);
+
+        Clock entryClock = Clock.fixed(
+            Instant.parse("2026-11-05T10:00:00Z"),
+            ZoneOffset.UTC
+        );
+
+        long sessionId = lot.enter(
+            new Vehicle("123가4567"),
+            entryClock
+        );
+
+        ParkingSessionSnapshot snapShotBeforeExit = lot.getParkingSession(sessionId);
+
+        Clock exitClock = Clock.fixed(
+            Instant.parse("2026-11-05T11:35:00Z"), 
+            ZoneOffset.UTC
+        );
+
+        long fee = lot.exit(sessionId, exitClock);
+
+        assertEquals(7000L, fee);
+
+        ParkingSessionSnapshot snapShotAfterExit = lot.getParkingSession(sessionId);
+
+        assertNull(snapShotBeforeExit.exitTime());
+        assertNull(snapShotBeforeExit.parkingFeeKrw());
+
+        assertEquals(Instant.now(exitClock), snapShotAfterExit.exitTime());
+        assertEquals(Long.valueOf(7000L), snapShotAfterExit.parkingFeeKrw());
+    }
+
+    @Test
+    void getParkingHistory_returnsEmptyList_whenNoHistory() {
+        ParkingLot lot = new ParkingLot(1);
+        lot.setFloorSpace(1, 10);
+
+        assertTrue(lot.getParkingHistory("123가4567").isEmpty());
+    }
+
+    @Test
+    void getParkingHistory_returnsMultipleSessions() {
+        ParkingLot lot = new ParkingLot(1);
+        lot.setFloorSpace(1, 10);
+
+        Clock entryClock = Clock.fixed(
+            Instant.parse("2026-11-05T10:00:00Z"),
+            ZoneOffset.UTC
+        );
+
+        long sessionId = lot.enter(
+            new Vehicle("123가4567"),
+            entryClock
+        );
+
+        Clock exitClock = Clock.fixed(
+            Instant.parse("2026-11-05T11:35:00Z"), 
+            ZoneOffset.UTC
+        );
+
+        lot.exit(sessionId, exitClock);
+
+        Clock entryClock2 = Clock.fixed(
+            Instant.parse("2026-11-06T14:00:00Z"),
+            ZoneOffset.UTC
+        );
+
+        long sessionId2 = lot.enter(
+            new Vehicle("123가4567"),
+            entryClock2
+        );
+
+        List<ParkingSessionSnapshot> snapshots = lot.getParkingHistory("123가4567");
+        
+        assertEquals(2, snapshots.size());
+        assertEquals(sessionId, snapshots.get(0).sessionId());
+        assertEquals(sessionId2, snapshots.get(1).sessionId());
+        assertTrue(snapshots.get(0).entryTime().isBefore(snapshots.get(1).entryTime()));
+        assertEquals(Instant.now(exitClock), snapshots.get(0).exitTime());
+        assertEquals(Long.valueOf(7000L), snapshots.get(0).parkingFeeKrw());
+        assertNull(snapshots.get(1).exitTime());
+        assertNull(snapshots.get(1).parkingFeeKrw());
     }
 }

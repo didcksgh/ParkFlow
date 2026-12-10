@@ -146,7 +146,7 @@ class ParkingLotTest {
         assertEquals(0, lot.getavailableSpace());
 
         //Act
-        long fee = lot.exit(car, exitTime2).parkingDurationMin();
+        long fee = lot.exit(car, exitTime2).parkingFeeKrw();
 
         //Assert
         assertFalse(lot.searchCar("ABC123"));

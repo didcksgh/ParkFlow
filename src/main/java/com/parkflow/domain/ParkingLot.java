@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 
+
 public class ParkingLot {
     private ParkingFloor[] lot;
     private int totalSpace;
@@ -202,6 +203,18 @@ public class ParkingLot {
         }
 
         return List.copyOf(snapshots);
+
+    }
+
+    public synchronized SpaceSummary getSpaceSummary() {
+        int total = getTotalSpace();
+        int available = getavailableSpace();
+
+        return new SpaceSummary(
+            total,
+            total - available,
+            available
+        );
 
     }
 }

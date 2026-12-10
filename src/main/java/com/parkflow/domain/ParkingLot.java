@@ -128,10 +128,10 @@ public class ParkingLot {
 
         ParkingRecord lastRecord = recordsByPlate.get(plateNumber).getLast();
 
-        return exit(lastRecord.getSessionId(), exitClock);
+        return exit(lastRecord.getSessionId(), exitClock).parkingFeeKrw();
     }
 
-    public synchronized long exit(long sessionId, Clock exitClock) {
+    public synchronized ParkingExitResult exit(long sessionId, Clock exitClock) {
         ParkingRecord record = recordsById.get(sessionId);
 
         //check if the car is in the records
@@ -154,7 +154,10 @@ public class ParkingLot {
         long fee = calculateFee(record.getEnter(), exitTime);
         record.completeExit(exitTime, fee);
 
-        return fee;
+        long parkingDurationMin = Duration.between(
+            record.getEnter(), exitTime).toMinutes();
+
+        return new ParkingExitResult(parkingDurationMin, fee);
     }
 
     private long calculateFee(Instant in, Instant out) {

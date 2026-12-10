@@ -9,6 +9,7 @@ import org.springframework.stereotype.Service;
 
 import com.parkflow.domain.ParkingLot;
 import com.parkflow.domain.SpaceSummary;
+import com.parkflow.domain.Vehicle;
 
 @Service 
 public class ParkingService {
@@ -53,5 +54,13 @@ public class ParkingService {
 
         return lot.getSpaceSummary();
 
+    }
+
+    public long enterVehicle(int lotId, String plateNumber) {
+        ParkingLot lot = requireLot(lotId);
+
+        Vehicle car = new Vehicle(plateNumber);
+
+        return lot.enter(car, clock);
     }
 }

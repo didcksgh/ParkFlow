@@ -48,6 +48,12 @@ public class ParkingRecord {
             throw new IllegalStateException("Error: The vehicle has already exited");
         }
 
+        if(exitTime == null) {
+            throw new IllegalArgumentException(
+                "Error: Exit time cannot be null."
+            );
+        }
+
         if(exitTime.isBefore(enter)) {
             throw new IllegalArgumentException("Error: exit time cannot be eariler than entry time");
         }

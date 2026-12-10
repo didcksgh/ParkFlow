@@ -2,8 +2,7 @@ package com.parkflow;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -12,8 +11,16 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.NoSuchElementException;
+import java.util.Set;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -465,4 +472,163 @@ class ParkingLotTest {
         assertNull(snapshots.get(1).exitTime());
         assertNull(snapshots.get(1).parkingFeeKrw());
     }
+
+    
+    @Test
+    void concurrentEntry_doesNotExceedCapacity() throws Exception {
+        // Arrange
+        ParkingLot lot = new ParkingLot(1);
+        lot.setFloorSpace(1, 1);
+
+        Clock entryClock = Clock.fixed(
+            Instant.parse("2026-11-05T10:00:00Z"),
+            ZoneOffset.UTC
+        );
+
+        Vehicle car1 = new Vehicle("123가4567");
+        Vehicle car2 = new Vehicle("123나4567");
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+
+        // Both workers must be ready before starting.
+        CountDownLatch readyGate = new CountDownLatch(2);
+        CountDownLatch startGate = new CountDownLatch(1);
+
+        try {
+            // Act
+            Future<Long> future1 = executor.submit(() -> {
+                readyGate.countDown();
+                startGate.await();
+                return lot.enter(car1, entryClock);
+            });
+
+            Future<Long> future2 = executor.submit(() -> {
+                readyGate.countDown();
+                startGate.await();
+                return lot.enter(car2, entryClock);
+            });
+
+            // Wait until both workers reach the start gate.
+            assertTrue(readyGate.await(5, TimeUnit.SECONDS));
+
+            // Release both workers.
+            startGate.countDown();
+
+            int successCount = 0;
+            int failureCount = 0;
+
+            for (Future<Long> future : List.of(future1, future2)) {
+                try {
+                    long sessionId = future.get(5, TimeUnit.SECONDS);
+
+                    assertTrue(sessionId > 0);
+
+                    ParkingSessionSnapshot snapshot =
+                        lot.getParkingSession(sessionId);
+
+                    assertNull(snapshot.exitTime());
+                    successCount++;
+
+                } catch (ExecutionException e) {
+                    assertInstanceOf(
+                        IllegalStateException.class,
+                        e.getCause()
+                    );
+                    failureCount++;
+                }
+            }
+
+            // Assert
+            assertEquals(1, successCount);
+            assertEquals(1, failureCount);
+            assertEquals(0, lot.getavailableSpace());
+
+        } finally {
+            // Release waiting workers even if the test fails.
+            startGate.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    
+    @Test
+    void concurrentEntry_generatesUniqueSessionIds() throws Exception {
+        // Arrange
+        int vehicleCount = 10;
+
+        ParkingLot lot = new ParkingLot(1);
+        lot.setFloorSpace(1, 20);
+
+        Clock entryClock = Clock.fixed(
+            Instant.parse("2026-11-05T10:00:00Z"),
+            ZoneOffset.UTC
+        );
+
+        ExecutorService executor =
+            Executors.newFixedThreadPool(vehicleCount);
+
+        CountDownLatch readyGate = new CountDownLatch(vehicleCount);
+        CountDownLatch startGate = new CountDownLatch(1);
+
+        try {
+            List<Future<Long>> futures = new ArrayList<>();
+
+            // Submit 10 entry requests.
+            for (int i = 0; i < vehicleCount; i++) {
+                final String plateNumber =
+                    String.format("123가%04d", i);
+
+                Future<Long> future = executor.submit(() -> {
+                    readyGate.countDown();
+                    startGate.await();
+
+                    return lot.enter(
+                        new Vehicle(plateNumber),
+                        entryClock
+                    );
+                });
+
+                futures.add(future);
+            }
+
+            // Ensure all workers are ready.
+            assertTrue(readyGate.await(5, TimeUnit.SECONDS));
+
+            // Release all workers.
+            startGate.countDown();
+
+            Set<Long> sessionIds = new HashSet<>();
+
+            for (Future<Long> future : futures) {
+                long sessionId = future.get(5, TimeUnit.SECONDS);
+
+                assertTrue(sessionId > 0);
+
+                // add() returns false if the ID already exists.
+                assertTrue(
+                    sessionIds.add(sessionId),
+                    "Duplicate session ID: " + sessionId
+                );
+            }
+
+            // Assert
+            assertEquals(vehicleCount, sessionIds.size());
+            assertEquals(10, lot.getavailableSpace());
+
+            // Verify each session is stored and active.
+            for (long sessionId : sessionIds) {
+                ParkingSessionSnapshot snapshot =
+                    lot.getParkingSession(sessionId);
+
+                assertEquals(sessionId, snapshot.sessionId());
+                assertNull(snapshot.exitTime());
+                assertNull(snapshot.parkingFeeKrw());
+            }
+
+        } finally {
+            startGate.countDown();
+            executor.shutdownNow();
+        }
+    }
+
 }

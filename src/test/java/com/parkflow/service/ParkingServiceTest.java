@@ -65,8 +65,25 @@ class ParkingServiceTest {
 
     @Test 
     void exitVehicle_returnsDurationAndFee() {
-        
+        MutableClock clock = new MutableClock(
+            Instant.parse("2026-11-05T10:00:00Z"),
+            ZoneOffset.UTC
+        );
 
+        String plateNumber = "123가4567";
+        
+        ParkingService service = new ParkingService(clock);
+
+        service.enterVehicle(1, plateNumber);
+
+        clock.setInstant(
+            Instant.parse("2026-11-05T11:35:00Z")
+        );
+
+        ParkingExitResult result = service.exitVehicle(1, plateNumber);
+        
+        assertEquals(95L, result.parkingDurationMin());
+        assertEquals(7000L, result.parkingFeeKrw());
 
     }
 

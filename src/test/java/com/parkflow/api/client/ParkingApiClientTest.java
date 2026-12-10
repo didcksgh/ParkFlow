@@ -26,6 +26,7 @@ import com.parkflow.api.dto.ParkingSessionResponse;
 import com.parkflow.api.dto.SpaceSummaryResponse;
 import com.parkflow.api.dto.VehicleEntryRequest;
 import com.parkflow.api.dto.VehicleEntryResponse;
+import com.parkflow.api.dto.VehicleExitRequest;
 import com.parkflow.api.dto.VehicleExitResponse;
 import com.parkflow.api.exception.ParkingApiException;
 import com.sun.net.httpserver.HttpExchange;
@@ -346,6 +347,7 @@ public class ParkingApiClientTest {
     void exitVehicle_returnsDurationAndFee() throws Exception{
         AtomicReference<String> receivedMethod = new AtomicReference<>();
         AtomicReference<String> receivedRequestBody = new AtomicReference<>();
+        AtomicReference<String> receivedContentType = new AtomicReference<>();
 
         String json = """
             {
@@ -355,10 +357,11 @@ public class ParkingApiClientTest {
         """;
 
         server.createContext(
-            "/lots/1/parking_sessions/130/exit",
+            "/lots/1/parking_sessions/exit",
             exchange -> 
             {   
                 receivedMethod.set(exchange.getRequestMethod());
+                receivedContentType.set(exchange.getRequestHeaders().getFirst("Content-Type"));
                 byte[] requestBytes = exchange.getRequestBody().readAllBytes();
 
                 String requestBody = new String(
@@ -373,12 +376,18 @@ public class ParkingApiClientTest {
 
         server.start();
 
-        VehicleExitResponse response = client.exitVehicle(1, 130);
+        VehicleExitResponse response = client.exitVehicle(1, new VehicleExitRequest("123가4567"));
+
+        VehicleExitRequest receivedRequest = mapper.readValue(
+            receivedRequestBody.get(), 
+            VehicleExitRequest.class
+        );
 
         assertEquals("POST", receivedMethod.get());
+        assertEquals("application/json", receivedContentType.get());
+        assertEquals("123가4567", receivedRequest.plateNumber());
         assertEquals(95, response.parkingDurationMin());
         assertEquals(7000, response.parkingFeeKrw());
-        assertEquals("", receivedRequestBody.get());
     }
 
     @Test 

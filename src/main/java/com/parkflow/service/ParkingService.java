@@ -7,6 +7,7 @@ import java.util.NoSuchElementException;
 
 import org.springframework.stereotype.Service;
 
+import com.parkflow.domain.ParkingExitResult;
 import com.parkflow.domain.ParkingLot;
 import com.parkflow.domain.SpaceSummary;
 import com.parkflow.domain.Vehicle;
@@ -62,5 +63,14 @@ public class ParkingService {
         Vehicle car = new Vehicle(plateNumber);
 
         return lot.enter(car, clock);
+    }
+
+    public ParkingExitResult exitVehicle(int lotId, String plateNumber) {
+        ParkingLot lot = requireLot(lotId);
+
+        Vehicle car = new Vehicle(plateNumber);
+
+        return lot.exit(car, clock);
+
     }
 }

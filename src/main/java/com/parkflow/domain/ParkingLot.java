@@ -119,7 +119,7 @@ public class ParkingLot {
         }
     }
 
-    public synchronized long exit(Vehicle car, Clock exitClock) {
+    public synchronized ParkingExitResult exit(Vehicle car, Clock exitClock) {
         String plateNumber = car.getPlateNumber();
 
         if(recordsByPlate.get(plateNumber) == null || recordsByPlate.get(plateNumber).isEmpty()) {
@@ -128,7 +128,7 @@ public class ParkingLot {
 
         ParkingRecord lastRecord = recordsByPlate.get(plateNumber).getLast();
 
-        return exit(lastRecord.getSessionId(), exitClock).parkingFeeKrw();
+        return exit(lastRecord.getSessionId(), exitClock);
     }
 
     public synchronized ParkingExitResult exit(long sessionId, Clock exitClock) {

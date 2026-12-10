@@ -97,7 +97,7 @@ class ParkingLotTest {
 
         //Act
         lot.enter(car, entryTime);
-        long fee = lot.exit(car, exitTime);
+        long fee = lot.exit(car, exitTime).parkingFeeKrw();
         
         //Assert
         assertEquals(
@@ -146,7 +146,7 @@ class ParkingLotTest {
         assertEquals(0, lot.getavailableSpace());
 
         //Act
-        long fee = lot.exit(car, exitTime2);
+        long fee = lot.exit(car, exitTime2).parkingDurationMin();
 
         //Assert
         assertFalse(lot.searchCar("ABC123"));
@@ -187,7 +187,7 @@ class ParkingLotTest {
 
         //Action
         lot.enter(car, entryTime);
-        long fee = lot.exit(car, exitTime);
+        long fee = lot.exit(car, exitTime).parkingFeeKrw();
 
         //Assert
         assertEquals(expectedFee, fee);
@@ -221,7 +221,7 @@ class ParkingLotTest {
 
         //Act
         lot.enter(car, entryTime1);
-        long fee1 = lot.exit(car, exitTime1);
+        long fee1 = lot.exit(car, exitTime1).parkingFeeKrw();
 
         //Assert
         assertFalse(lot.searchCar("ABC123"));
@@ -236,7 +236,7 @@ class ParkingLotTest {
         assertEquals(0, lot.getavailableSpace());
 
         //Act
-        long fee2 = lot.exit(car, exitTime2);
+        long fee2 = lot.exit(car, exitTime2).parkingFeeKrw();
 
         //Assert
         assertFalse(lot.searchCar("ABC123"));

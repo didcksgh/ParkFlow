@@ -123,12 +123,13 @@ public class ParkingLot {
 
     public synchronized ParkingExitResult exit(Vehicle car, Clock exitClock) {
         String plateNumber = car.getPlateNumber();
+        List<ParkingRecord> records = recordsByPlate.get(plateNumber);
 
-        if(recordsByPlate.get(plateNumber) == null || recordsByPlate.get(plateNumber).isEmpty()) {
+        if(records == null || records.isEmpty()) {
             throw new ParkingException(ParkingFailure.SESSION_NOT_FOUND, "Parking session not found for the plate: " + plateNumber);
         }
 
-        ParkingRecord lastRecord = recordsByPlate.get(plateNumber).getLast();
+        ParkingRecord lastRecord = records.getLast();
 
         return exit(lastRecord.getSessionId(), exitClock);
     }

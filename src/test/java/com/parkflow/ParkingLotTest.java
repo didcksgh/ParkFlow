@@ -638,4 +638,67 @@ class ParkingLotTest {
         }
     }
 
+    @Test 
+    void exit_whenPlateHasNoHistory_throwsSessionNotFound() {
+        ParkingLot lot = new ParkingLot(1);
+        lot.setFloorSpace(1,1);
+
+        Vehicle car = new Vehicle("123가4567");
+
+        Clock exitClock = Clock.fixed(
+            Instant.parse("2026-11-05T11:00:00Z"), 
+            ZoneOffset.UTC
+        );
+
+        ParkingException exception = assertThrows(
+            ParkingException.class,
+            () -> lot.exit(car, exitClock)
+        );
+
+        assertEquals(ParkingFailure.SESSION_NOT_FOUND, exception.getFailure());
+
+        assertEquals(1, lot.getavailableSpace());
+    }
+
+    @Test 
+    void exit_whenAlreadyExited_throwsSessionAlreadyClosed() {
+        ParkingLot lot = new ParkingLot(1);
+        lot.setFloorSpace(1, 1);
+
+        Vehicle car = new Vehicle("123가4567");
+
+        Clock enterClock = Clock.fixed(
+            Instant.parse("2026-11-05T10:00:00Z"),
+            ZoneOffset.UTC
+        );
+
+        long sessionId = lot.enter(car, enterClock);
+
+        Clock exitClock = Clock.fixed(
+            Instant.parse("2026-11-05T11:30:00Z"), 
+            ZoneOffset.UTC
+        );
+
+        lot.exit(car, exitClock);
+
+         Clock exitClock2 = Clock.fixed(
+            Instant.parse("2026-11-05T11:35:00Z"), 
+            ZoneOffset.UTC
+        );
+
+        ParkingException exception = assertThrows(
+            ParkingException.class, 
+            () -> lot.exit(car, exitClock2)
+        );
+
+        ParkingSessionSnapshot snapshot = lot.getParkingSession(sessionId);
+
+        assertEquals(ParkingFailure.SESSION_ALREADY_CLOSED, exception.getFailure());
+        assertEquals(1, lot.getavailableSpace());
+        assertEquals(Instant.now(exitClock), snapshot.exitTime());
+        assertEquals(6000L, snapshot.parkingFeeKrw());
+        assertFalse(lot.searchCar(car.getPlateNumber()));
+
+    }
+
 }

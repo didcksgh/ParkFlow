@@ -1,5 +1,61 @@
 package com.parkflow.api.controller;
 
+import org.springframework.web.bind.annotation.RestController;
+
+import com.parkflow.api.dto.SpaceSummaryResponse;
+import com.parkflow.api.dto.VehicleEntryRequest;
+import com.parkflow.api.dto.VehicleEntryResponse;
+import com.parkflow.api.dto.VehicleExitResponse;
+import com.parkflow.domain.SpaceSummary;
+import com.parkflow.service.ParkingService;
+
+import org.springframework.web.bind.annotation.RequestMapping;
+
+import java.net.URI;
+
+import org.springframework.http.RequestEntity;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+
+
+
+
+@RestController 
+@RequestMapping("/lots/{lotId}")
 public class ParkingRestController {
+
+    private final ParkingService service;
+
+    public ParkingRestController(ParkingService service) {
+        this.service = service;
+
+    }
+
+    @GetMapping("/space/summary")
+    public SpaceSummaryResponse getSpaceSummary(@PathVariable int lotId) {
+        SpaceSummary summary = service.getSpaceSummary(lotId);
+
+        return new SpaceSummaryResponse(
+            summary.totalSpaceCount(),
+            summary.occupiedSpaceCount(),
+            summary.availableSpaceCount()
+        );
+    }
+    
+    @PostMapping("/parking_sessions")
+    public ResponseEntity<VehicleEntryResponse> enterVehicle(@PathVariable int lotId, @RequestBody VehicleEntryRequest request) {
+        long sessionId = service.enterVehicle(lotId, request.plateNumber());
+        VehicleEntryResponse response = new VehicleEntryResponse(lotId, sessionId);
+
+        URI location = URI.create(
+            "/lots/" + lotId + "/parking_sessions/" + sessionId
+        );
+
+        return ResponseEntity.created(location).body(response);
+
+    }
     
 }

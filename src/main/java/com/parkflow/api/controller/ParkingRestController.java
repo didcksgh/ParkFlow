@@ -5,7 +5,9 @@ import org.springframework.web.bind.annotation.RestController;
 import com.parkflow.api.dto.SpaceSummaryResponse;
 import com.parkflow.api.dto.VehicleEntryRequest;
 import com.parkflow.api.dto.VehicleEntryResponse;
+import com.parkflow.api.dto.VehicleExitRequest;
 import com.parkflow.api.dto.VehicleExitResponse;
+import com.parkflow.domain.ParkingExitResult;
 import com.parkflow.domain.SpaceSummary;
 import com.parkflow.service.ParkingService;
 
@@ -57,5 +59,14 @@ public class ParkingRestController {
         return ResponseEntity.created(location).body(response);
 
     }
+
+    @PostMapping("/parking_sessions/exit")
+    public ResponseEntity exitVehicle(@PathVariable int lotId, @RequestBody VehicleExitRequest request) {
+        ParkingExitResult result = service.exitVehicle(lotId, request.plateNumber());
+        VehicleExitResponse response = new VehicleExitResponse(result.parkingDurationMin(), result.parkingFeeKrw());
+       
+        return ResponseEntity.ok(response);
+    }
+    
     
 }

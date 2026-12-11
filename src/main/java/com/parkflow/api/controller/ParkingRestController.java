@@ -16,6 +16,8 @@ import com.parkflow.service.ParkingService;
 import org.springframework.web.bind.annotation.RequestMapping;
 
 import java.net.URI;
+import java.util.ArrayList;
+import java.util.List;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -84,5 +86,24 @@ public class ParkingRestController {
         );
     }
     
+    @GetMapping("/parking_sessions")
+    public List<ParkingSessionResponse> getParkingHistory(@PathVariable int lotId, @RequestParam("plate_number") String plateNumber) {
+        List<ParkingSessionSnapshot> snapshots = service.getParkingHistory(lotId, plateNumber);
+        List<ParkingSessionResponse> response = new ArrayList<>();
+
+        for(ParkingSessionSnapshot s : snapshots) {
+            response.add(
+                new ParkingSessionResponse(
+                    s.sessionId(),
+                    s.plateNumber(),
+                    s.entryTime(),
+                    s.exitTime(),
+                    s.parkingFeeKrw()
+                )
+            );
+
+        }
+        return response;
+    }
     
 }

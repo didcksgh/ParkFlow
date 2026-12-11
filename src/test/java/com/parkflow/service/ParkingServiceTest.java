@@ -2,7 +2,6 @@ package com.parkflow.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -13,13 +12,13 @@ import java.time.ZoneOffset;
 import java.util.List;
 import java.util.NoSuchElementException;
 
-import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.parkflow.domain.ParkingExitResult;
-import com.parkflow.domain.ParkingLot;
 import com.parkflow.domain.ParkingSessionSnapshot;
 import com.parkflow.domain.SpaceSummary;
+import com.parkflow.exception.ParkingException;
+import com.parkflow.exception.ParkingFailure;
 
 class ParkingServiceTest {
 
@@ -38,10 +37,12 @@ class ParkingServiceTest {
     void getSpaceSummary_throwsException_whenLotNotFound() {
         ParkingService service = new ParkingService(Clock.fixed(Instant.parse("2026-11-05T10:00:00Z"), ZoneOffset.UTC));
 
-        assertThrows(
-            NoSuchElementException.class, 
+        ParkingException exception = assertThrows(
+            ParkingException.class, 
             () -> service.getSpaceSummary(999)
         );
+
+        assertEquals(ParkingFailure.LOT_NOT_FOUND, exception.getFailure());
     }
 
     @Test 
@@ -61,10 +62,12 @@ class ParkingServiceTest {
     void enterVehicle_throwsException_whenLotNotFound() {
         ParkingService service = new ParkingService(Clock.fixed(Instant.parse("2026-11-05T10:00:00Z"), ZoneOffset.UTC));
 
-        assertThrows(
-            NoSuchElementException.class,
+        ParkingException exception = assertThrows(
+            ParkingException.class,
             () -> service.enterVehicle(999, "123가4567")
         );
+
+        assertEquals(ParkingFailure.LOT_NOT_FOUND, exception.getFailure());
 
     }
 
@@ -121,10 +124,11 @@ class ParkingServiceTest {
 
         service.enterVehicle(1, plateNumber);
 
-        assertThrows(
-            NoSuchElementException.class,
+        ParkingException exception = assertThrows(
+            ParkingException.class,
             () -> service.exitVehicle(999, plateNumber)
         );
+        assertEquals(ParkingFailure.LOT_NOT_FOUND, exception.getFailure());
 
         SpaceSummary summary = service.getSpaceSummary(1);
         assertEquals(1, summary.occupiedSpaceCount());
@@ -140,10 +144,12 @@ class ParkingServiceTest {
         service.enterVehicle(1, plateNumber);
         service.exitVehicle(1, plateNumber);
 
-        assertThrows(
-            IllegalStateException.class,
+        ParkingException exception = assertThrows(
+            ParkingException.class,
             () -> service.exitVehicle(1, plateNumber)
         );
+
+        assertEquals(ParkingFailure.SESSION_ALREADY_CLOSED, exception.getFailure());
 
         SpaceSummary summary = service.getSpaceSummary(1);
 
@@ -176,10 +182,11 @@ class ParkingServiceTest {
 
         long sessionId = service.enterVehicle(1, plateNumber);
 
-        assertThrows(
-            NoSuchElementException.class,
+        ParkingException exception = assertThrows(
+            ParkingException.class,
             () -> service.getParkingSession(1, 999L)
         ); 
+        assertEquals(ParkingFailure.SESSION_NOT_FOUND, exception.getFailure());
         assertNotEquals(999L, sessionId);
     }
 

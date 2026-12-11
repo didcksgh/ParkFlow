@@ -6,7 +6,9 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.NoSuchElementException;
+
+import com.parkflow.exception.ParkingException;
+import com.parkflow.exception.ParkingFailure;
 
 
 public class ParkingLot {
@@ -84,12 +86,12 @@ public class ParkingLot {
         //wihtout proper exit record
         if(recordsByPlate.get(plateNumber) != null && !recordsByPlate.get(plateNumber).isEmpty()) {
             if(recordsByPlate.get(plateNumber).getLast().getOut() == null) {
-                throw new IllegalStateException("Error: This car left the parking lot abnormal way");
+                throw new ParkingException(ParkingFailure.VEHICLE_ALREADY_PARKED, "Vehicle already parked: " + plateNumber);
             }
         }
         //check if there's a empty space
         if(getavailableSpace() <= 0) {
-            throw new IllegalStateException("Error: There's no available parking lot");
+            throw new ParkingException(ParkingFailure.LOT_FULL, "Parking lot full");
         }
 
         long sessionId = nextSessionId++;
@@ -123,7 +125,7 @@ public class ParkingLot {
         String plateNumber = car.getPlateNumber();
 
         if(recordsByPlate.get(plateNumber) == null || recordsByPlate.get(plateNumber).isEmpty()) {
-            throw new NoSuchElementException("Parking record not found: " + plateNumber);
+            throw new ParkingException(ParkingFailure.SESSION_NOT_FOUND, "Parking session not found for the plate: " + plateNumber);
         }
 
         ParkingRecord lastRecord = recordsByPlate.get(plateNumber).getLast();
@@ -136,14 +138,14 @@ public class ParkingLot {
 
         //check if the car is in the records
         if(record == null) {
-            throw new NoSuchElementException("Parking session not found: " + sessionId);
+            throw new ParkingException(ParkingFailure.SESSION_NOT_FOUND, "Parking session not found: " + sessionId);
         }
 
         //check if the car is in out record
         //For v1, there's not pre-paid system
         //the last out should be null for a valid parking car
         if(record.getOut() != null) {
-            throw new IllegalStateException("Parking session already exited: " + sessionId);
+            throw new ParkingException(ParkingFailure.SESSION_ALREADY_CLOSED, "Parking session already exited: " + sessionId);
 
         }
 
@@ -181,7 +183,7 @@ public class ParkingLot {
         ParkingRecord record = recordsById.get(sessionId);
 
         if(record == null) {
-            throw new NoSuchElementException("Parking session not found: " + sessionId);
+            throw new ParkingException(ParkingFailure.SESSION_NOT_FOUND, "Parking session not found: " + sessionId);
         }
 
         return new ParkingSessionSnapshot(

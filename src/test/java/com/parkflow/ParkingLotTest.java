@@ -13,7 +13,6 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
-import java.util.NoSuchElementException;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -30,6 +29,8 @@ import com.parkflow.domain.ParkingExitResult;
 import com.parkflow.domain.ParkingLot;
 import com.parkflow.domain.ParkingSessionSnapshot;
 import com.parkflow.domain.Vehicle;
+import com.parkflow.exception.ParkingException;
+import com.parkflow.exception.ParkingFailure;
 
 class ParkingLotTest {
     @Test 
@@ -70,10 +71,11 @@ class ParkingLotTest {
         lot.enter(car1, entryTime);
         
         //Assert
-        assertThrows(
-            IllegalStateException.class,
+        ParkingException exception = assertThrows(
+            ParkingException.class,
             () -> lot.enter(car2, entryTime)
         );
+        assertEquals(ParkingFailure.LOT_FULL, exception.getFailure());
         assertFalse(lot.searchCar("ABC456"));
     }
 
@@ -381,11 +383,11 @@ class ParkingLotTest {
     void getParkingSession_throwsException_whenNotFound() {
         ParkingLot lot = new ParkingLot(1);
         lot.setFloorSpace(1,10);
-        assertThrows(
-            NoSuchElementException.class, 
+        ParkingException exception = assertThrows(
+            ParkingException.class, 
             () -> lot.getParkingSession(999L)
         );
-
+        assertEquals(ParkingFailure.SESSION_NOT_FOUND, exception.getFailure());
     }
 
     @Test
@@ -533,10 +535,12 @@ class ParkingLotTest {
                     successCount++;
 
                 } catch (ExecutionException e) {
-                    assertInstanceOf(
-                        IllegalStateException.class,
+                    ParkingException exception = assertInstanceOf(
+                        ParkingException.class,
                         e.getCause()
                     );
+
+                    assertEquals(ParkingFailure.LOT_FULL, exception.getFailure());
                     failureCount++;
                 }
             }

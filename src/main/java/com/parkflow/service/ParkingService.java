@@ -4,7 +4,6 @@ import java.time.Clock;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.NoSuchElementException;
 
 import org.springframework.stereotype.Service;
 
@@ -13,6 +12,8 @@ import com.parkflow.domain.ParkingLot;
 import com.parkflow.domain.ParkingSessionSnapshot;
 import com.parkflow.domain.SpaceSummary;
 import com.parkflow.domain.Vehicle;
+import com.parkflow.exception.ParkingException;
+import com.parkflow.exception.ParkingFailure;
 
 @Service 
 public class ParkingService {
@@ -46,7 +47,7 @@ public class ParkingService {
         //if the lotId is not registered in the pakring lots map
         ///throw the exception
         if(lot == null) {
-            throw new NoSuchElementException("No such parking lot with id: " + lotId);
+            throw new ParkingException(ParkingFailure.LOT_NOT_FOUND, "Parking lot not found: " + lotId);
         }
 
         return lot; 

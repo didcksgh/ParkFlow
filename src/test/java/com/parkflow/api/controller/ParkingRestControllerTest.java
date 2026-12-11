@@ -1,6 +1,7 @@
 package com.parkflow.api.controller;
 
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
@@ -20,6 +21,8 @@ import org.springframework.test.web.servlet.MockMvc;
 import com.parkflow.domain.ParkingExitResult;
 import com.parkflow.domain.ParkingSessionSnapshot;
 import com.parkflow.domain.SpaceSummary;
+import com.parkflow.exception.ParkingException;
+import com.parkflow.exception.ParkingFailure;
 import com.parkflow.service.ParkingService;
 
 @WebMvcTest (ParkingRestController.class)
@@ -45,6 +48,19 @@ public class ParkingRestControllerTest {
     }   
 
     @Test 
+    void getSpaceSummary_lotNotFound_returnsNotFound() throws Exception {
+        when(service.getSpaceSummary(999))
+            .thenThrow(new ParkingException(ParkingFailure.LOT_NOT_FOUND, "Parking lot not found: 999"));
+
+        mockMvc.perform(get("/lots/999/space/summary"))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.error_code").value("PARKING_LOT_NOT_FOUND"))
+            .andExpect(jsonPath("$.msg").value("Parking lot not found: 999"));
+
+        verify(service).getSpaceSummary(999);
+    }
+
+    @Test 
     void enterVehicle_returnsCreatedSession() throws Exception{
         when(service.enterVehicle(1, "123가4567"))
             .thenReturn(130L);
@@ -58,6 +74,54 @@ public class ParkingRestControllerTest {
             .andExpect(header().string("Location", "/lots/1/parking_sessions/130"))
             .andExpect(jsonPath("$.lot_id").value(1))
             .andExpect(jsonPath("$.session_id").value(130));
+
+        verify(service).enterVehicle(1, "123가4567");
+    }
+
+    @Test 
+    void enterVehicle_invalidPlate_returnsBadRequest() throws Exception {
+        mockMvc.perform(
+            post("/lots/1/parking_sessions")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"plate_number\":\"ABC123\"}")
+        )
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error_code").value("PLATE_NUMBER_INVALID"))
+            .andExpect(jsonPath("$.msg").value("Invalid plate number"));
+
+        verifyNoInteractions(service);
+    }
+
+    @Test 
+    void enterVehicle_alreadyParked_returnsConflict() throws Exception {
+        when(service.enterVehicle(1, "123가4567"))
+            .thenThrow(new ParkingException(ParkingFailure.VEHICLE_ALREADY_PARKED, "Vehicle already parked: 123가4567"));
+
+        mockMvc.perform(
+            post("/lots/1/parking_sessions")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"plate_number\":\"123가4567\"}")
+            )
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.error_code").value("VEHICLE_ALREADY_PARKED"))
+            .andExpect(jsonPath("$.msg").value("Vehicle already parked: 123가4567"));
+
+        verify(service).enterVehicle(1, "123가4567");
+    }
+
+    @Test 
+    void enterVehicle_lotFull_returnsConflict() throws Exception {
+        when(service.enterVehicle(1, "123가4567"))
+            .thenThrow(new ParkingException(ParkingFailure.LOT_FULL, "Parking lot is full: 1"));
+
+        mockMvc.perform(
+            post("/lots/1/parking_sessions")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"plate_number\":\"123가4567\"}")
+            )
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.error_code").value("PARKING_LOT_FULL"))
+            .andExpect(jsonPath("$.msg").value("Parking lot is full: 1"));
 
         verify(service).enterVehicle(1, "123가4567");
     }
@@ -77,6 +141,38 @@ public class ParkingRestControllerTest {
             .andExpect(jsonPath("$.parking_fee_krw").value(7000));
 
         verify(service).exitVehicle(1, "123가4567");
+    }
+
+    @Test 
+    void exitVehicle_invalidPlate_returnsBadRequest() throws Exception {
+        mockMvc.perform(
+            post("/lots/1/parking_sessions/exit")
+            .contentType(MediaType.APPLICATION_JSON)
+            .content("{\"plate_number\":\"ABC123\"}")
+            )
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error_code").value("PLATE_NUMBER_INVALID"))
+            .andExpect(jsonPath("$.msg").value("Invalid plate number"));
+
+        verifyNoInteractions(service);
+    }
+
+    @Test 
+    void exitVehicle_alreadyExited_returnsConflict() throws Exception {
+        when(service.exitVehicle(1, "123가4567"))
+            .thenThrow(new ParkingException(ParkingFailure.SESSION_ALREADY_CLOSED, "Vehicle already exited: 123가4567"));
+
+        mockMvc.perform(
+            post("/lots/1/parking_sessions/exit")
+                .contentType(MediaType.APPLICATION_JSON)
+                .content("{\"plate_number\":\"123가4567\"}")
+            )
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.error_code").value("PARKING_SESSION_ALREADY_EXITED"))
+            .andExpect(jsonPath("$.msg").value("Vehicle already exited: 123가4567"));
+
+        verify(service).exitVehicle(1, "123가4567");
+        
     }
 
     @Test 
@@ -125,6 +221,19 @@ public class ParkingRestControllerTest {
     }
 
     @Test 
+    void getParkingSession_sessionNotFound_returnsNotFound() throws Exception {
+        when(service.getParkingSession(1, 999L))
+            .thenThrow(new ParkingException(ParkingFailure.SESSION_NOT_FOUND, "Parking session not found: 999"));
+
+        mockMvc.perform(get("/lots/1/parking_sessions/999"))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error_code").value("PARKING_SESSION_NOT_FOUND"))
+                .andExpect(jsonPath("$.msg").value("Parking session not found: 999"));
+
+        verify(service).getParkingSession(1, 999L);
+    }
+
+    @Test 
     void getParkingHistory_returnsSEssionList() throws Exception {
         List<ParkingSessionSnapshot> result = new ArrayList<>();
         result.add(
@@ -169,6 +278,28 @@ public class ParkingRestControllerTest {
 
         verify(service).getParkingHistory(1, "123가4567");
 
+    }
+
+    @Test 
+    void getParkingHistory_invalidPlate_returnsBadRequest() throws Exception {
+        mockMvc.perform(get("/lots/1/parking_sessions")
+            .queryParam("plate_number", "ABC123")
+            )
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error_code").value("PLATE_NUMBER_INVALID"))
+                .andExpect(jsonPath("$.msg").value("Invalid plate number"));
+
+        verifyNoInteractions(service);
+    }
+
+    @Test 
+    void getParkingHistory_missingPlate_returnsBadRequest() throws Exception {
+        mockMvc.perform(get("/lots/1/parking_sessions"))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error_code").value("PLATE_NUMBER_INVALID"))
+                .andExpect(jsonPath("$.msg").value("Missing required plate_number parameter"));
+
+        verifyNoInteractions(service);
     }
 
 }

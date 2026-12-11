@@ -2,8 +2,11 @@ package com.parkflow.api.exception;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.MethodArgumentNotValidException;
+import org.springframework.web.bind.MissingServletRequestParameterException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.HandlerMethodValidationException;
 
 import com.parkflow.api.dto.ErrorResponse;
 import com.parkflow.exception.ParkingException;
@@ -39,8 +42,41 @@ public class GlobalExceptionHandler {
         );
 
         return ResponseEntity.status(status).body(response);
-
     }
     
-    
+    @ExceptionHandler(MethodArgumentNotValidException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidRequestBody(
+        MethodArgumentNotValidException exception
+    ) {
+        return ResponseEntity.badRequest().body(
+            new ErrorResponse(
+                "PLATE_NUMBER_INVALID",
+                "Invalid plate number"
+            )
+        );
+    }
+
+    @ExceptionHandler(MissingServletRequestParameterException.class)
+    public ResponseEntity<ErrorResponse> handleMissingParameter(
+        MissingServletRequestParameterException exception
+    ) {
+        return ResponseEntity.badRequest().body(
+            new ErrorResponse(
+                "PLATE_NUMBER_INVALID",
+                "Missing required plate_number parameter"
+            )
+        );
+    }
+
+    @ExceptionHandler(HandlerMethodValidationException.class)
+    public ResponseEntity<ErrorResponse> handleInvalidRequestParameter(
+        HandlerMethodValidationException exception
+    ) {
+        return ResponseEntity.badRequest().body(
+            new ErrorResponse(
+                "PLATE_NUMBER_INVALID",
+                "Invalid plate number"
+            )
+        );
+    }
 }

@@ -2,6 +2,7 @@ package com.parkflow.service;
 
 import java.time.Clock;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.NoSuchElementException;
 
@@ -9,6 +10,7 @@ import org.springframework.stereotype.Service;
 
 import com.parkflow.domain.ParkingExitResult;
 import com.parkflow.domain.ParkingLot;
+import com.parkflow.domain.ParkingSessionSnapshot;
 import com.parkflow.domain.SpaceSummary;
 import com.parkflow.domain.Vehicle;
 
@@ -71,6 +73,20 @@ public class ParkingService {
         Vehicle car = new Vehicle(plateNumber);
 
         return lot.exit(car, clock);
+
+    }
+
+    public ParkingSessionSnapshot getParkingSession(int lotId, long sessionId) {
+        ParkingLot lot = requireLot(lotId);
+
+        return lot.getParkingSession(sessionId);
+
+    }
+
+    public List<ParkingSessionSnapshot> getParkingHistory(int lotId, String plateNumber) {
+        ParkingLot lot = requireLot(lotId);
+
+        return lot.getParkingHistory(plateNumber);
 
     }
 }

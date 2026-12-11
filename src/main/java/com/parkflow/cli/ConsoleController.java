@@ -38,7 +38,7 @@ public class ConsoleController {
             Instant.parse("2026-11-05T10:30:00Z"),
             ZoneOffset.UTC
             );
-        long fee = parkingLot.exit(car, exitTime);
+        long fee = parkingLot.exit(car, exitTime).parkingFeeKrw();
         System.out.println("The total parking fee is " + fee);
 
         parkingLot.printParkedCarList();

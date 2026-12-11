@@ -1,5 +1,120 @@
 package com.parkflow.api.controller;
 
+import org.springframework.web.bind.annotation.RestController;
+
+import com.parkflow.api.dto.ParkingSessionResponse;
+import com.parkflow.api.dto.SpaceSummaryResponse;
+import com.parkflow.api.dto.VehicleEntryRequest;
+import com.parkflow.api.dto.VehicleEntryResponse;
+import com.parkflow.api.dto.VehicleExitRequest;
+import com.parkflow.api.dto.VehicleExitResponse;
+import com.parkflow.domain.ParkingExitResult;
+import com.parkflow.domain.ParkingSessionSnapshot;
+import com.parkflow.domain.SpaceSummary;
+import com.parkflow.service.ParkingService;
+import com.parkflow.validation.LicensePlateRules;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+
+import org.springframework.web.bind.annotation.RequestMapping;
+
+import java.net.URI;
+import java.util.ArrayList;
+import java.util.List;
+
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
+
+
+
+
+
+@RestController 
+@RequestMapping("/lots/{lotId}")
 public class ParkingRestController {
+
+    private final ParkingService service;
+
+    public ParkingRestController(ParkingService service) {
+        this.service = service;
+
+    }
+
+    @GetMapping("/space/summary")
+    public SpaceSummaryResponse getSpaceSummary(@PathVariable int lotId) {
+        SpaceSummary summary = service.getSpaceSummary(lotId);
+
+        return new SpaceSummaryResponse(
+            summary.totalSpaceCount(),
+            summary.occupiedSpaceCount(),
+            summary.availableSpaceCount()
+        );
+    }
+    
+    @PostMapping("/parking_sessions")
+    public ResponseEntity<VehicleEntryResponse> enterVehicle(@PathVariable int lotId, @Valid @RequestBody VehicleEntryRequest request) {
+        long sessionId = service.enterVehicle(lotId, request.plateNumber());
+        VehicleEntryResponse response = new VehicleEntryResponse(lotId, sessionId);
+
+        URI location = URI.create(
+            "/lots/" + lotId + "/parking_sessions/" + sessionId
+        );
+
+        return ResponseEntity.created(location).body(response);
+
+    }
+
+    @PostMapping("/parking_sessions/exit")
+    public ResponseEntity<VehicleExitResponse> exitVehicle(@PathVariable int lotId, @Valid @RequestBody VehicleExitRequest request) {
+        ParkingExitResult result = service.exitVehicle(lotId, request.plateNumber());
+        VehicleExitResponse response = new VehicleExitResponse(result.parkingDurationMin(), result.parkingFeeKrw());
+       
+        return ResponseEntity.ok(response);
+    }
+    
+    @GetMapping("/parking_sessions/{sessionId}")
+    public ParkingSessionResponse getParkingSession(@PathVariable int lotId, @PathVariable long sessionId) {
+        ParkingSessionSnapshot snapshot = service.getParkingSession(lotId, sessionId);
+
+        return new ParkingSessionResponse(
+            snapshot.sessionId(),
+            snapshot.plateNumber(),
+            snapshot.entryTime(),
+            snapshot.exitTime(),
+            snapshot.parkingFeeKrw()
+        );
+    }
+    
+    @GetMapping("/parking_sessions")
+    public List<ParkingSessionResponse> getParkingHistory(
+        @PathVariable int lotId, 
+        @RequestParam("plate_number") 
+        @NotBlank 
+        @Pattern (regexp = LicensePlateRules.PLATE_REGEX)
+        String plateNumber
+    ) {
+        List<ParkingSessionSnapshot> snapshots = service.getParkingHistory(lotId, plateNumber);
+        List<ParkingSessionResponse> response = new ArrayList<>();
+
+        for(ParkingSessionSnapshot s : snapshots) {
+            response.add(
+                new ParkingSessionResponse(
+                    s.sessionId(),
+                    s.plateNumber(),
+                    s.entryTime(),
+                    s.exitTime(),
+                    s.parkingFeeKrw()
+                )
+            );
+
+        }
+        return response;
+    }
     
 }

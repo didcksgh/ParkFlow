@@ -1,3 +1,12 @@
 package com.parkflow.api.dto;
 
-public record VehicleEntryRequest(String plateNumber) {}
+import com.parkflow.validation.LicensePlateRules;
+
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
+
+public record VehicleEntryRequest(
+    @NotBlank
+    @Pattern (regexp = LicensePlateRules.PLATE_REGEX) 
+    String plateNumber
+) {}

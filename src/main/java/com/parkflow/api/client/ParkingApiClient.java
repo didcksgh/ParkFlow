@@ -15,6 +15,7 @@ import com.parkflow.api.dto.ParkingSessionResponse;
 import com.parkflow.api.dto.SpaceSummaryResponse;
 import com.parkflow.api.dto.VehicleEntryRequest;
 import com.parkflow.api.dto.VehicleEntryResponse;
+import com.parkflow.api.dto.VehicleExitRequest;
 import com.parkflow.api.dto.VehicleExitResponse;
 import com.parkflow.api.exception.ParkingApiException;
 
@@ -112,13 +113,16 @@ public class ParkingApiClient {
         throw buildApiException(response);
     }
 
-    public VehicleExitResponse exitVehicle(int lotId, long sessionId) 
+    public VehicleExitResponse exitVehicle(int lotId, VehicleExitRequest exitRequest) 
         throws ParkingApiException, IOException, InterruptedException{
         
+        String json = jsonMapper.writeValueAsString(exitRequest);
+
         HttpRequest request = HttpRequest.newBuilder()
-            .uri(baseUri.resolve("/lots/" + lotId + "/parking_sessions/" + sessionId + "/exit"))
+            .uri(baseUri.resolve("/lots/" + lotId + "/parking_sessions/exit"))
+            .header("Content-Type", "application/json")
             .timeout(REQUEST_TIMEOUT)
-            .POST(HttpRequest.BodyPublishers.noBody())
+            .POST(HttpRequest.BodyPublishers.ofString(json))
             .build();
 
         HttpResponse<String> response = httpClient.send(

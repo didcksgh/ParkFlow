@@ -7,10 +7,16 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 
+import com.parkflow.exception.ParkingException;
+import com.parkflow.exception.ParkingFailure;
+
+
 public class ParkingLot {
     private ParkingFloor[] lot;
     private int totalSpace;
-    private Map<String, List<ParkingRecord>> records;
+    private Map<String, List<ParkingRecord>> recordsByPlate;
+    private Map<Long, ParkingRecord> recordsById;
+    private long nextSessionId = 1;
     
     private final static int GRACE_PERIOD = 30;
     private final static int FARE = 1000;
@@ -22,10 +28,11 @@ public class ParkingLot {
         }
         lot = new ParkingFloor[totalFloor];
         this.totalSpace = 0;
-        records = new HashMap<>();
+        recordsByPlate = new HashMap<>();
+        recordsById = new HashMap<>();
     }
 
-    public void setFloorSpace(int floor, int space) {
+    public synchronized void setFloorSpace(int floor, int space) {
         //check if any car is in the building
         if(getavailableSpace() != totalSpace) {
             throw new IllegalStateException("Error: The building is not empty");
@@ -54,13 +61,13 @@ public class ParkingLot {
         return lot.length;
     }
 
-    public int getTotalSpace() {
+    public synchronized int getTotalSpace() {
         return totalSpace;
     }
 
-    public int getavailableSpace() {
+    public synchronized int getavailableSpace() {
         int available = totalSpace;
-        for(List<ParkingRecord> record : records.values()) {
+        for(List<ParkingRecord> record : recordsByPlate.values()) {
             if(record.getLast().getOut() == null) {
                 available--;
             }
@@ -68,39 +75,45 @@ public class ParkingLot {
         return available;
     }
 
-    public int[] getFloorInfo(int idx) {
+    public synchronized int[] getFloorInfo(int idx) {
         return new int[]{lot[idx].getFloor(), lot[idx].getSpace()};
     }
 
-    public void enter(Vehicle car, Clock entryTime) {
+    public synchronized long enter(Vehicle car, Clock entryTime) {
         String plateNumber = car.getPlateNumber();
 
         //check if the car previously left the parking lot
         //wihtout proper exit record
-        if(records.get(plateNumber) != null && !records.get(plateNumber).isEmpty()) {
-            if(records.get(plateNumber).getLast().getOut() == null) {
-                throw new IllegalStateException("Error: This car left the parking lot abnormal way");
+        if(recordsByPlate.get(plateNumber) != null && !recordsByPlate.get(plateNumber).isEmpty()) {
+            if(recordsByPlate.get(plateNumber).getLast().getOut() == null) {
+                throw new ParkingException(ParkingFailure.VEHICLE_ALREADY_PARKED, "Vehicle already parked: " + plateNumber);
             }
         }
         //check if there's a empty space
         if(getavailableSpace() <= 0) {
-            throw new IllegalStateException("Error: There's no available parking lot");
+            throw new ParkingException(ParkingFailure.LOT_FULL, "Parking lot full");
         }
 
-        ParkingRecord record = new ParkingRecord(entryTime);
+        long sessionId = nextSessionId++;
 
-        records.putIfAbsent(car.getPlateNumber(), new ArrayList<>());
-        records.get(car.getPlateNumber()).add(record);
+        ParkingRecord record = new ParkingRecord(sessionId, plateNumber, entryTime);
+
+        recordsByPlate.putIfAbsent(car.getPlateNumber(), new ArrayList<>());
+        recordsByPlate.get(car.getPlateNumber()).add(record);
+
+        recordsById.put(sessionId, record);
+
+        return sessionId;
     }
 
-    public boolean searchCar(String plateNumber) {
-        return records.get(plateNumber) != null 
-        && records.get(plateNumber).getLast().getOut() == null;
+    public synchronized boolean searchCar(String plateNumber) {
+        return recordsByPlate.get(plateNumber) != null 
+        && recordsByPlate.get(plateNumber).getLast().getOut() == null;
     }
 
-    public void printParkedCarList() {
+    public synchronized void printParkedCarList() {
         System.out.println("Cars currently parked in the building: ");
-        for(Map.Entry<String, List<ParkingRecord>> entry : records.entrySet()) {
+        for(Map.Entry<String, List<ParkingRecord>> entry : recordsByPlate.entrySet()) {
             if(entry.getValue().getLast().getOut() == null) {
                 System.out.println(entry.getKey());
 
@@ -108,27 +121,46 @@ public class ParkingLot {
         }
     }
 
-    public long exit(Vehicle car, Clock exitTime) {
-        //check if the car is in the parked car set
-        if(records.get(car.getPlateNumber()) == null) {
-            throw new IllegalStateException("Error: The car is not detected");
+    public synchronized ParkingExitResult exit(Vehicle car, Clock exitClock) {
+        String plateNumber = car.getPlateNumber();
+        List<ParkingRecord> records = recordsByPlate.get(plateNumber);
+
+        if(records == null || records.isEmpty()) {
+            throw new ParkingException(ParkingFailure.SESSION_NOT_FOUND, "Parking session not found for the plate: " + plateNumber);
+        }
+
+        ParkingRecord lastRecord = records.getLast();
+
+        return exit(lastRecord.getSessionId(), exitClock);
+    }
+
+    public synchronized ParkingExitResult exit(long sessionId, Clock exitClock) {
+        ParkingRecord record = recordsById.get(sessionId);
+
+        //check if the car is in the records
+        if(record == null) {
+            throw new ParkingException(ParkingFailure.SESSION_NOT_FOUND, "Parking session not found: " + sessionId);
         }
 
         //check if the car is in out record
         //For v1, there's not pre-paid system
         //the last out should be null for a valid parking car
-        if(records.get(car.getPlateNumber()).getLast().getOut() != null) {
-            throw new IllegalStateException("Error: The car has no valid enter record");
+        if(record.getOut() != null) {
+            throw new ParkingException(ParkingFailure.SESSION_ALREADY_CLOSED, "Parking session already exited: " + sessionId);
 
         }
 
         //record the exit time
-        records.get(car.getPlateNumber()).getLast().setOut(exitTime);
-
+        Instant exitTime = Instant.now(exitClock);
+        
         //calculate the fee
-        ParkingRecord record = records.get(car.getPlateNumber()).getLast();
-        long fee = calculateFee(record.getEnter(), record.getOut());
-        return fee;
+        long fee = calculateFee(record.getEnter(), exitTime);
+        record.completeExit(exitTime, fee);
+
+        long parkingDurationMin = Duration.between(
+            record.getEnter(), exitTime).toMinutes();
+
+        return new ParkingExitResult(parkingDurationMin, fee);
     }
 
     private long calculateFee(Instant in, Instant out) {
@@ -147,5 +179,48 @@ public class ParkingLot {
         }
 
         return FARE * quo;
+    }
+    public synchronized ParkingSessionSnapshot getParkingSession(long sessionId) {
+        ParkingRecord record = recordsById.get(sessionId);
+
+        if(record == null) {
+            throw new ParkingException(ParkingFailure.SESSION_NOT_FOUND, "Parking session not found: " + sessionId);
+        }
+
+        return new ParkingSessionSnapshot(
+            sessionId,
+            record.getPlateNumber(),
+            record.getEnter(),
+            record.getOut(),
+            record.getFee()
+        );
+    }
+
+    public synchronized List<ParkingSessionSnapshot> getParkingHistory(String plateNumber) {
+        List<ParkingRecord> records = recordsByPlate.get(plateNumber);
+        if(records == null || records.isEmpty()) {
+            return List.of();
+        }
+
+        List<ParkingSessionSnapshot> snapshots = new ArrayList<>();
+
+        for(ParkingRecord record : records) {
+            snapshots.add(getParkingSession(record.getSessionId()));
+        }
+
+        return List.copyOf(snapshots);
+
+    }
+
+    public synchronized SpaceSummary getSpaceSummary() {
+        int total = getTotalSpace();
+        int available = getavailableSpace();
+
+        return new SpaceSummary(
+            total,
+            total - available,
+            available
+        );
+
     }
 }

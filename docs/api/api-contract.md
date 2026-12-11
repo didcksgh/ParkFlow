@@ -175,22 +175,37 @@ Example — lot full:
 ### 4.1 Overview
 
 - **Method:** `POST`
-- **Endpoint:** `/lots/{lot_id}/parking_sessions/{session_id}/exit`
-- **Description:** Complete exit for an active session and return the final duration and parking fee.
+- **Endpoint:** `/lots/{lot_id}/parking_sessions/exit`
+- **Description:** Find the active parking session associated with a vehicle's plate number, complete the session, and return the final parking duration and fee.
 
 ### 4.2 Path parameters
 
 | Parameter | Java type | Required | Description |
 |---|---|---|---|
 | `lot_id` | `int` | Yes | ID of the parking lot |
-| `session_id` | `long` | Yes | Lot-specific session ID |
 
 ### 4.3 Request
 
-- **Request body:** None
+- **Content-Type:** `application/json`
+- **Request DTO:** `VehicleExitRequest`
 - **Query parameters:** None
 
-The server retrieves the plate and entry timestamp from the session and determines the exit timestamp.
+```json
+{
+  "plate_number": "123가4567"
+}
+```
+
+| Request field | Java type | Required | Description |
+|---|---|---|---|
+| `plate_number` | `String` | Yes | License plate number of the exiting vehicle |
+
+**Validation rules:**
+
+- `plate_number` must not be null, empty, or blank.
+- It must follow the format: 2–3 ASCII digits, one Korean Hangul syllable, and four ASCII digits.
+- Whitespace is not permitted.
+- Invalid input returns `400 Bad Request`.
 
 ### 4.4 Success response
 
@@ -213,25 +228,32 @@ The server retrieves the plate and entry timestamp from the session and determin
 
 | HTTP status | `error_code` | Condition |
 |---|---|---|
-| `404 Not Found` | `PARKING_LOT_NOT_FOUND` | The specified lot does not exist |
-| `404 Not Found` | `PARKING_SESSION_NOT_FOUND` | The specified session does not exist within the lot |
-| `409 Conflict` | `PARKING_SESSION_ALREADY_EXITED` | The session was already closed |
+| `400 Bad Request` | `PLATE_NUMBER_INVALID` | Missing or invalid plate number |
+| `404 Not Found` | `PARKING_LOT_NOT_FOUND` | The specified parking lot does not exist |
+| `404 Not Found` | `PARKING_SESSION_NOT_FOUND` | No parking history exists for the specified plate number within the lot |
+| `409 Conflict` | `PARKING_SESSION_ALREADY_EXITED` | Parking history exists, but the latest session is already closed |
 
 Example — already exited:
 
 ```json
 {
   "error_code": "PARKING_SESSION_ALREADY_EXITED",
-  "msg": "This parking session has already been closed."
+  "msg": "No active parking session exists for this plate number."
 }
 ```
 
 ### 4.6 Business rules
 
-- A successful exit closes the session, records its exit time, and calculates its final fee.
-- Repeating an exit for a closed session returns `409 Conflict` and **must not change** the existing `exit_time` or `parking_fee_krw`.
-- V2 reuses the V1 parking-fee policy: first 30 whole minutes free, then KRW 1,000 for each additional started 10-minute interval. For example, 95 minutes costs KRW 7,000.
-- Payment, prepayment, grace periods, and additional payment after a grace period are **not** part of the V2 exit workflow. Payment and physical exit will be separate events if introduced later.
+- Exit requests identify vehicles by `plate_number`, not `session_id`.
+- The server resolves the plate number to the vehicle's current active parking session within the specified lot.
+- Each parking session retains its unique, lot-specific `session_id` for internal identification and history management.
+- Only one active session per plate number is permitted within a parking lot.
+- A successful exit closes the active session, records its exit time, calculates the parking duration, and determines the final fee.
+- Resolving the active session and completing the exit must be performed atomically to prevent concurrent requests from closing the same session twice.
+- Repeating an exit when the latest session is already closed returns `409 Conflict` and **must not change** the existing `exit_time` or `parking_fee_krw`.
+- If no parking history exists for the specified plate number, the server returns `404 Not Found`.
+- V2 reuses the V1 parking-fee policy: the first 30 whole minutes are free, followed by KRW 1,000 for each additional started 10-minute interval, calculated after truncating elapsed time to whole minutes. For example, 95 minutes costs KRW 7,000.
+- Payment, prepayment, post-payment exit grace periods, and additional payment after such grace periods are **not** part of the V2 exit workflow. Payment and physical exit will be separate events if introduced later.
 
 ---
 

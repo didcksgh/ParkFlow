@@ -3,11 +3,32 @@ import java.time.Clock;
 import java.time.Instant;
 
 public class ParkingRecord {
-    private Instant enter;
+    private final long sessionId;
+    private final String plateNumber;
+    private final Instant enter;
     private Instant out;
+    private Long parkingFeeKrw;
 
-    public ParkingRecord(Clock enter) {
+    public ParkingRecord(long sessionId, String plateNumber, Clock enter) {
+        if(sessionId <= 0) {
+            throw new IllegalArgumentException("Error: Invalid session id: " + sessionId);
+        }
+
+        if(plateNumber == null || plateNumber.isBlank()) {
+            throw new IllegalArgumentException("Error: Invalid plate number: " + plateNumber);
+        }
+
+        this.sessionId = sessionId;
+        this.plateNumber = plateNumber;
         this.enter = Instant.now(enter);
+    }
+
+    public long getSessionId() {
+        return sessionId;
+    }
+
+    public String getPlateNumber() {
+        return plateNumber;
     }
 
     public Instant getEnter() {
@@ -18,12 +39,32 @@ public class ParkingRecord {
         return out;
     }
 
-    public void setOut(Clock out) {
-        Instant exitTime = Instant.now(out);
+    public Long getFee() {
+        return parkingFeeKrw;
+    }
+
+    public void completeExit(Instant exitTime, long parkingFeeKrw) {
+        if(this.out != null) {
+            throw new IllegalStateException("Error: The vehicle has already exited");
+        }
+
+        if(exitTime == null) {
+            throw new IllegalArgumentException(
+                "Error: Exit time cannot be null."
+            );
+        }
+
         if(exitTime.isBefore(enter)) {
             throw new IllegalArgumentException("Error: exit time cannot be eariler than entry time");
         }
+
+        if(parkingFeeKrw < 0) {
+            throw new IllegalArgumentException("Error: Invalid fee: " + parkingFeeKrw);
+
+        }
+
         this.out = exitTime;
+        this.parkingFeeKrw = parkingFeeKrw;
 
     }
 }

@@ -2,12 +2,14 @@ package com.parkflow.api.controller;
 
 import org.springframework.web.bind.annotation.RestController;
 
+import com.parkflow.api.dto.ParkingSessionResponse;
 import com.parkflow.api.dto.SpaceSummaryResponse;
 import com.parkflow.api.dto.VehicleEntryRequest;
 import com.parkflow.api.dto.VehicleEntryResponse;
 import com.parkflow.api.dto.VehicleExitRequest;
 import com.parkflow.api.dto.VehicleExitResponse;
 import com.parkflow.domain.ParkingExitResult;
+import com.parkflow.domain.ParkingSessionSnapshot;
 import com.parkflow.domain.SpaceSummary;
 import com.parkflow.service.ParkingService;
 
@@ -15,12 +17,13 @@ import org.springframework.web.bind.annotation.RequestMapping;
 
 import java.net.URI;
 
-import org.springframework.http.RequestEntity;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
+
 
 
 
@@ -66,6 +69,19 @@ public class ParkingRestController {
         VehicleExitResponse response = new VehicleExitResponse(result.parkingDurationMin(), result.parkingFeeKrw());
        
         return ResponseEntity.ok(response);
+    }
+    
+    @GetMapping("/parking_sessions/{sessionId}")
+    public ParkingSessionResponse getParkingSession(@PathVariable int lotId, @PathVariable long sessionId) {
+        ParkingSessionSnapshot snapshot = service.getParkingSession(lotId, sessionId);
+
+        return new ParkingSessionResponse(
+            snapshot.sessionId(),
+            snapshot.plateNumber(),
+            snapshot.entryTime(),
+            snapshot.exitTime(),
+            snapshot.parkingFeeKrw()
+        );
     }
     
     

@@ -12,6 +12,11 @@ import com.parkflow.domain.ParkingExitResult;
 import com.parkflow.domain.ParkingSessionSnapshot;
 import com.parkflow.domain.SpaceSummary;
 import com.parkflow.service.ParkingService;
+import com.parkflow.validation.LicensePlateRules;
+
+import jakarta.validation.Valid;
+import jakarta.validation.constraints.NotBlank;
+import jakarta.validation.constraints.Pattern;
 
 import org.springframework.web.bind.annotation.RequestMapping;
 
@@ -53,7 +58,7 @@ public class ParkingRestController {
     }
     
     @PostMapping("/parking_sessions")
-    public ResponseEntity<VehicleEntryResponse> enterVehicle(@PathVariable int lotId, @RequestBody VehicleEntryRequest request) {
+    public ResponseEntity<VehicleEntryResponse> enterVehicle(@PathVariable int lotId, @Valid @RequestBody VehicleEntryRequest request) {
         long sessionId = service.enterVehicle(lotId, request.plateNumber());
         VehicleEntryResponse response = new VehicleEntryResponse(lotId, sessionId);
 
@@ -66,7 +71,7 @@ public class ParkingRestController {
     }
 
     @PostMapping("/parking_sessions/exit")
-    public ResponseEntity exitVehicle(@PathVariable int lotId, @RequestBody VehicleExitRequest request) {
+    public ResponseEntity<VehicleExitResponse> exitVehicle(@PathVariable int lotId, @Valid @RequestBody VehicleExitRequest request) {
         ParkingExitResult result = service.exitVehicle(lotId, request.plateNumber());
         VehicleExitResponse response = new VehicleExitResponse(result.parkingDurationMin(), result.parkingFeeKrw());
        
@@ -87,7 +92,13 @@ public class ParkingRestController {
     }
     
     @GetMapping("/parking_sessions")
-    public List<ParkingSessionResponse> getParkingHistory(@PathVariable int lotId, @RequestParam("plate_number") String plateNumber) {
+    public List<ParkingSessionResponse> getParkingHistory(
+        @PathVariable int lotId, 
+        @RequestParam("plate_number") 
+        @NotBlank 
+        @Pattern (regexp = LicensePlateRules.PLATE_REGEX)
+        String plateNumber
+    ) {
         List<ParkingSessionSnapshot> snapshots = service.getParkingHistory(lotId, plateNumber);
         List<ParkingSessionResponse> response = new ArrayList<>();
 

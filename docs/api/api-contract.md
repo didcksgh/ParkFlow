@@ -28,7 +28,7 @@ ParkFlow V2 exposes parking-space availability, vehicle entry and exit, and park
 |---|---|---|
 | `GET` | `/lots/{lot_id}/space/summary` | Get total, occupied, and available space counts |
 | `POST` | `/lots/{lot_id}/parking_sessions` | Create a new parking session (vehicle entry) |
-| `POST` | `/lots/{lot_id}/parking_sessions/{session_id}/exit` | Complete a vehicle exit |
+| `POST` | `/lots/{lot_id}/parking_sessions/exit` | Complete a vehicle exit |
 | `GET` | `/lots/{lot_id}/parking_sessions/{session_id}` | Get a single parking session |
 | `GET` | `/lots/{lot_id}/parking_sessions?plate_number={plate_number}` | Get a vehicle's session history within a lot |
 

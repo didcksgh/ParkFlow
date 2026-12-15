@@ -57,4 +57,8 @@ public class ParkingSpace {
         }
         currentState = ParkingSpaceState.AVAILABLE;
     }
+
+    ParkingSpaceSnapShot toSnapShot() {
+        return new ParkingSpaceSnapShot(spaceId, floorNumber, spaceNumber, currentState);
+    }
 }

@@ -1,5 +1,6 @@
 package com.parkflow.domain;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -61,5 +62,13 @@ public class ParkingFloor {
 
     List<ParkingSpace> getSpaces() {
         return List.copyOf(spaces.values());
+    }
+
+    List<ParkingSpaceSnapShot> getSpaceSnapShots() {
+        List<ParkingSpaceSnapShot> list = new ArrayList<>();
+        for(int spaceNumber = 0; spaceNumber < spaces.size(); spaceNumber++) {
+            list.add(spaces.get(spaceNumber).toSnapShot());
+        }
+        return list;
     }
 }

@@ -12,71 +12,92 @@ import com.parkflow.exception.ParkingFailure;
 
 
 public class ParkingLot {
-    private ParkingFloor[] lot;
-    private int totalSpace;
-    private Map<String, List<ParkingRecord>> recordsByPlate;
-    private Map<Long, ParkingRecord> recordsById;
+    private final Map<Integer, ParkingFloor> lot;
+    private final Map<String, List<ParkingRecord>> recordsByPlate;
+    private final Map<Long, ParkingRecord> recordsById;
     private long nextSessionId = 1;
     
     private final static int GRACE_PERIOD = 30;
     private final static int FARE = 1000;
     private final static int MINUTES = 10;
 
-    public ParkingLot(int totalFloor) {
-        if(totalFloor <= 0) {
-            throw new IllegalArgumentException("Error: Invalid total floor: " + totalFloor);
-        }
-        lot = new ParkingFloor[totalFloor];
-        this.totalSpace = 0;
-        recordsByPlate = new HashMap<>();
-        recordsById = new HashMap<>();
-    }
-
-    public synchronized void setFloorSpace(int floor, int space) {
-        //check if any car is in the building
-        if(getavailableSpace() != totalSpace) {
-            throw new IllegalStateException("Error: The building is not empty");
-        }
-        int idx = floor - 1;
-        //check the floor validity
-        if(idx < 0 || idx >= lot.length) {
-            throw new IllegalArgumentException("Error: Invalid floor number: " + floor);
-        }
-        //check the space validity
-        if(space < 0) {
-            throw new IllegalArgumentException("Error: Invalid space number: " + space);
-
+    public ParkingLot(List<Integer> floorCapacities) {
+        //check arguoment validity
+        if(floorCapacities == null) {
+            throw new IllegalArgumentException("List of floor capacities can't be null.");
         }
 
-        if(lot[idx] == null) {
-            lot[idx] = new ParkingFloor(floor, space);
-        }else {
-            totalSpace -= lot[idx].getSpace();
-            lot[idx].setSpace(space);
-        }  
-        totalSpace += lot[idx].getSpace();
-    }
-
-    public int getTotalFloor() {
-        return lot.length;
-    }
-
-    public synchronized int getTotalSpace() {
-        return totalSpace;
-    }
-
-    public synchronized int getavailableSpace() {
-        int available = totalSpace;
-        for(List<ParkingRecord> record : recordsByPlate.values()) {
-            if(record.getLast().getOut() == null) {
-                available--;
+        for(int i = 0; i < floorCapacities.size(); i++) {
+            if(floorCapacities.get(i) == null || floorCapacities.get(i) < 0) {
+                throw new IllegalArgumentException("Capacity can't be null or negative.");
             }
         }
-        return available;
+
+        //create the parking lot
+        int nextSpaceId = 1;
+
+        lot = new HashMap<>();
+
+        for(int i = 0; i < floorCapacities.size(); i++) {
+            List<ParkingSpace> ps = new ArrayList<>();
+            for(int c = 0; c < floorCapacities.get(i); c++) {
+                ps.add(new ParkingSpace(nextSpaceId++, i + 1, c + 1));
+            }
+            lot.put(i + 1, new ParkingFloor(i + 1, ps));
+        }
+
+        recordsById = new HashMap<>();
+        recordsByPlate = new HashMap<>();
     }
 
-    public synchronized int[] getFloorInfo(int idx) {
-        return new int[]{lot[idx].getFloor(), lot[idx].getSpace()};
+    private List<ParkingFloor> getOrderedFloors() {
+        List<ParkingFloor> list = new ArrayList<>();
+
+        for(int floorNumber = 0; floorNumber < lot.size(); floorNumber++) {
+            list.add(lot.get(floorNumber + 1));
+        }
+        return List.copyOf(list);
+    }
+
+    public synchronized List<FloorSummary> getFloorSummaries() {
+        List<FloorSummary> floorSummary = new ArrayList<>();
+
+        for(ParkingFloor floor : getOrderedFloors()) {
+            floorSummary.add(new FloorSummary(floor.getFloorNumber(), floor.getSpaceSummary()));
+        }
+
+        return List.copyOf(floorSummary);
+    }
+    
+    public synchronized SpaceSummary getSpaceSummary() {
+        int total = 0;
+        int available = 0;
+        int occupied = 0;
+
+        for(ParkingFloor floor : lot.values()) {
+            SpaceSummary summary = floor.getSpaceSummary();
+
+            total += summary.totalSpaceCount();
+            available += summary.availableSpaceCount();
+            occupied += summary.occupiedSpaceCount();
+        }
+
+        return new SpaceSummary(
+            total,
+            occupied,
+            available
+        );
+    }
+
+    public synchronized List<ParkingSpaceSnapshot> getFloorSpaces(int floorNumber) {
+        if(!lot.containsKey(floorNumber)) {
+            throw new ParkingException(
+                ParkingFailure.FLOOR_NOT_FOUND, 
+                "Parking floor is not found."
+            );
+        }
+
+        return lot.get(floorNumber).getSpaceSnapshots();
     }
 
     public synchronized long enter(Vehicle car, Clock entryTime) {
@@ -209,18 +230,6 @@ public class ParkingLot {
         }
 
         return List.copyOf(snapshots);
-
-    }
-
-    public synchronized SpaceSummary getSpaceSummary() {
-        int total = getTotalSpace();
-        int available = getavailableSpace();
-
-        return new SpaceSummary(
-            total,
-            total - available,
-            available
-        );
 
     }
 }

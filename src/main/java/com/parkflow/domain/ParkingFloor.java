@@ -64,11 +64,11 @@ public class ParkingFloor {
         return List.copyOf(spaces.values());
     }
 
-    List<ParkingSpaceSnapShot> getSpaceSnapShots() {
-        List<ParkingSpaceSnapShot> list = new ArrayList<>();
-        for(int spaceNumber = 0; spaceNumber < spaces.size(); spaceNumber++) {
-            list.add(spaces.get(spaceNumber).toSnapShot());
+    List<ParkingSpaceSnapshot> getSpaceSnapshots() {
+        List<ParkingSpaceSnapshot> list = new ArrayList<>();
+        for(ParkingSpace space : spaces.values()) {
+            list.add(space.toSnapshot());
         }
-        return list;
+        return List.copyOf(list);
     }
 }

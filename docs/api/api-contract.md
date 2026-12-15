@@ -1,12 +1,12 @@
 # ParkFlow V3 — REST API Contract
 
-**Status:** Phase 1 design specification (proposed for review)  
+**Status:** V3 design specification — Phase 2 in progress (revised access policy)  
 **Version:** V3 — Parking Space Allocation & Management  
 **Tracking issue:** [#10 — Define Requirements and API Contract](https://github.com/didcksgh/ParkFlow/issues/10)  
 **Base URL (local development):** `http://localhost:8080`  
 **Media type:** `application/json` for requests and responses with JSON bodies
 
-> This document defines intended V3 behavior, not a claim that V3 has been implemented or tested. The V2 contract remains available in `api-contract.md`.
+> This document defines intended V3 behavior, not a claim that V3 has been implemented or tested. The V2 contract remains available in `docs/api/api-contract.md` at Git tag `v2.0.0`.
 
 ## 1. Problem definition and objective
 
@@ -22,7 +22,7 @@ The objective is to reduce unnecessary parking-space searches while maintaining 
 
 - One configured parking lot (`lot_id = 1`), initially containing three basement floors (B1–B3) with 15 spaces each (45 total).
 - Individual parking space identification, logical state management and automatic allocation.
-- Availability queries at lot, floor and individual-space levels.
+- Public lot-level availability queries and administrator-only floor-level and individual-space availability queries.
 - Vehicle entry, exit, individual session lookup and plate-based session history.
 - Administrative plate correction, automatic space reallocation and hard deletion of active or completed sessions.
 - Shared admin key validation on the server and a separate CLI administrator menu.
@@ -95,7 +95,7 @@ The following are required observable guarantees. Specific database mechanisms a
 | INV-08 | Successful reallocation replaces the active assignment and releases the previous space atomically; it does not change the total occupied-space count. |
 | INV-09 | Rejected or rolled-back mutations leave the previous committed business state unchanged. A lost response does not imply rollback. |
 | INV-10 | Sessions, stable identifiers and current assignments survive normal application restarts. |
-| INV-11 | Every administrative mutation requires a valid server-verified admin key. |
+| INV-11 | Every administrative operation, including detailed availability reads and mutations, requires a valid server-verified admin key. Unauthorized requests disclose no protected availability data and perform no mutation. |
 | INV-12 | Total space count equals available plus occupied space count; all counts are nonnegative. |
 | INV-13 | Allocation never depends on a prior client availability query. |
 | INV-14 | Candidate selection, assignment and session creation form one concurrency-controlled atomic operation. |
@@ -132,13 +132,13 @@ All listed changes in a mutation are atomic. There is no independent public API 
 
 ## 5. Endpoint catalog
 
-Public means no admin key is required by this prototype, not that the application is intended for Internet exposure.
+Public means no admin key is required by this prototype, not that the application is intended for Internet exposure. Admin means a valid admin key is required for every request, including read-only detailed availability queries. Public session and history responses continue to include their assigned-space information; only the floor summaries and floor-wide space listings are restricted by this revision.
 
 | Method | Endpoint | Success | Access |
 | --- | --- | --- | --- |
 | GET | `/lots/{lot_id}/space/summary` | 200 | Public |
-| GET | `/lots/{lot_id}/floors` | 200 | Public |
-| GET | `/lots/{lot_id}/floors/{floor_number}/spaces` | 200 | Public |
+| GET | `/lots/{lot_id}/floors` | 200 | Admin |
+| GET | `/lots/{lot_id}/floors/{floor_number}/spaces` | 200 | Admin |
 | POST | `/lots/{lot_id}/parking_sessions` | 201 | Public |
 | POST | `/lots/{lot_id}/parking_sessions/exit` | 200 | Public |
 | GET | `/lots/{lot_id}/parking_sessions/{session_id}` | 200 | Public |
@@ -176,95 +176,7 @@ No request body or query parameters.
 | --- | --- | --- |
 | 404 | `PARKING_LOT_NOT_FOUND` | Lot does not exist. |
 
-### 6.2 Get floor availability summaries
-
-**GET** `/lots/{lot_id}/floors`
-
-No request body or query parameters.
-
-**200 OK — `List<FloorSummaryResponse>`**
-
-```json
-[
-  {
-    "floor_number": 1,
-    "space_summary": {
-      "total_space_count": 15,
-      "occupied_space_count": 10,
-      "available_space_count": 5
-    }
-  },
-  {
-    "floor_number": 2,
-    "space_summary": {
-      "total_space_count": 15,
-      "occupied_space_count": 0,
-      "available_space_count": 15
-    }
-  },
-  {
-    "floor_number": 3,
-    "space_summary": {
-      "total_space_count": 15,
-      "occupied_space_count": 0,
-      "available_space_count": 15
-    }
-  }
-]
-```
-
-- Returns all configured floors in ascending `floor_number` order, including full floors.
-- Each floor embeds the existing `SpaceSummaryResponse` DTO; each floor may have a different configured capacity.
-- The returned floor summaries reflect one internally consistent read, but may differ from a separate lot summary request if intervening mutations occur.
-
-| HTTP status | Error code | Condition |
-| --- | --- | --- |
-| 404 | `PARKING_LOT_NOT_FOUND` | Lot does not exist. |
-
-### 6.3 Get individual spaces on a floor
-
-**GET** `/lots/{lot_id}/floors/{floor_number}/spaces`
-
-No request body or query parameters.
-
-**200 OK — `List<ParkingSpaceResponse>`**
-
-Example excerpt for floor 2 (the actual response contains all configured spaces on that floor):
-
-```json
-[
-  {
-    "space_id": 16,
-    "floor_number": 2,
-    "space_number": 1,
-    "current_state": "AVAILABLE"
-  },
-  {
-    "space_id": 17,
-    "floor_number": 2,
-    "space_number": 2,
-    "current_state": "OCCUPIED"
-  },
-  {
-    "space_id": 18,
-    "floor_number": 2,
-    "space_number": 3,
-    "current_state": "AVAILABLE"
-  }
-]
-```
-
-- Returns all spaces on the specified floor, sorted by ascending `space_number`.
-- `floor_number` remains in every DTO so the same independently meaningful `ParkingSpaceResponse` can be reused across APIs.
-- A full floor still returns `200 OK` with all its spaces.
-- `current_state` represents logical allocation state at the read point, not physical occupancy.
-
-| HTTP status | Error code | Condition |
-| --- | --- | --- |
-| 404 | `PARKING_LOT_NOT_FOUND` | Lot does not exist. |
-| 404 | `PARKING_FLOOR_NOT_FOUND` | Floor does not exist in the specified lot. |
-
-### 6.4 Create parking session (vehicle entry)
+### 6.2 Create parking session (vehicle entry)
 
 **POST** `/lots/{lot_id}/parking_sessions`
 
@@ -308,7 +220,7 @@ Example excerpt for floor 2 (the actual response contains all configured spaces 
 | 409 | `VEHICLE_ALREADY_PARKED` | Plate already has an active session. |
 | 409 | `PARKING_LOT_FULL` | No available space. |
 
-### 6.5 Complete parking session (vehicle exit)
+### 6.3 Complete parking session (vehicle exit)
 
 **POST** `/lots/{lot_id}/parking_sessions/exit`
 
@@ -345,7 +257,7 @@ Example excerpt for floor 2 (the actual response contains all configured spaces 
 | 404 | `PARKING_SESSION_NOT_FOUND` | No history exists for the plate. |
 | 409 | `PARKING_SESSION_ALREADY_EXITED` | History exists but no active session exists. |
 
-### 6.6 Get one parking session
+### 6.4 Get one parking session
 
 **GET** `/lots/{lot_id}/parking_sessions/{session_id}`
 
@@ -401,7 +313,7 @@ Completed session (example after release, before any later allocation):
 | 404 | `PARKING_LOT_NOT_FOUND` | Lot does not exist. |
 | 404 | `PARKING_SESSION_NOT_FOUND` | Session does not exist in the lot. |
 
-### 6.7 Get parking session history by plate
+### 6.5 Get parking session history by plate
 
 **GET** `/lots/{lot_id}/parking_sessions?plate_number={plate_number}`
 
@@ -454,11 +366,105 @@ If no sessions match, return `200 OK` with `[]`.
 | 400 | `PLATE_NUMBER_INVALID` | Missing or invalid query parameter. |
 | 404 | `PARKING_LOT_NOT_FOUND` | Lot does not exist. |
 
-## 7. Administrative mutation specifications
+## 7. Administrative API specifications
 
-Every request in this section requires a valid `Authorization: Bearer <admin_key>` header. Successful authentication at menu entry does not authorize future requests by itself.
+Every request in this section, including detailed availability reads, requires a valid `Authorization: Bearer <admin_key>` header. Successful authentication at menu entry does not authorize future requests by itself. Protected read responses use `Cache-Control: no-store`; invalid credentials return `401 ADMIN_KEY_INVALID` with `WWW-Authenticate: Bearer` and no protected data.
 
-### 7.1 Correct a session's license plate
+### 7.1 Get floor availability summaries
+
+**GET** `/lots/{lot_id}/floors`
+
+No request body or query parameters.
+
+**Required header:** `Authorization: Bearer <admin_key>`.
+
+**200 OK — `List<FloorSummaryResponse>`**
+
+```json
+[
+  {
+    "floor_number": 1,
+    "space_summary": {
+      "total_space_count": 15,
+      "occupied_space_count": 10,
+      "available_space_count": 5
+    }
+  },
+  {
+    "floor_number": 2,
+    "space_summary": {
+      "total_space_count": 15,
+      "occupied_space_count": 0,
+      "available_space_count": 15
+    }
+  },
+  {
+    "floor_number": 3,
+    "space_summary": {
+      "total_space_count": 15,
+      "occupied_space_count": 0,
+      "available_space_count": 15
+    }
+  }
+]
+```
+
+- Returns all configured floors in ascending `floor_number` order, including full floors.
+- Each floor embeds the existing `SpaceSummaryResponse` DTO; each floor may have a different configured capacity.
+- The returned floor summaries reflect one internally consistent read, but may differ from a separate lot summary request if intervening mutations occur.
+
+| HTTP status | Error code | Condition |
+| --- | --- | --- |
+| 401 | `ADMIN_KEY_INVALID` | Missing, malformed or invalid credentials. |
+| 404 | `PARKING_LOT_NOT_FOUND` | Lot does not exist. |
+
+### 7.2 Get individual spaces on a floor
+
+**GET** `/lots/{lot_id}/floors/{floor_number}/spaces`
+
+No request body or query parameters.
+
+**Required header:** `Authorization: Bearer <admin_key>`.
+
+**200 OK — `List<ParkingSpaceResponse>`**
+
+Example excerpt for floor 2 (the actual response contains all configured spaces on that floor):
+
+```json
+[
+  {
+    "space_id": 16,
+    "floor_number": 2,
+    "space_number": 1,
+    "current_state": "AVAILABLE"
+  },
+  {
+    "space_id": 17,
+    "floor_number": 2,
+    "space_number": 2,
+    "current_state": "OCCUPIED"
+  },
+  {
+    "space_id": 18,
+    "floor_number": 2,
+    "space_number": 3,
+    "current_state": "AVAILABLE"
+  }
+]
+```
+
+- Returns all spaces on the specified floor, sorted by ascending `space_number`.
+- `floor_number` remains in every DTO so the same independently meaningful `ParkingSpaceResponse` can be reused across APIs.
+- A full floor still returns `200 OK` with all its spaces.
+- `current_state` represents logical allocation state at the read point, not physical occupancy.
+
+| HTTP status | Error code | Condition |
+| --- | --- | --- |
+| 401 | `ADMIN_KEY_INVALID` | Missing, malformed or invalid credentials. |
+| 404 | `PARKING_LOT_NOT_FOUND` | Lot does not exist. |
+| 404 | `PARKING_FLOOR_NOT_FOUND` | Floor does not exist in the specified lot. |
+
+### 7.3 Correct a session's license plate
 
 **PATCH** `/lots/{lot_id}/parking_sessions/{session_id}`
 
@@ -505,7 +511,7 @@ Every request in this section requires a valid `Authorization: Bearer <admin_key
 | 404 | `PARKING_SESSION_NOT_FOUND` | Session does not exist. |
 | 409 | `VEHICLE_ALREADY_PARKED` | Active target session would conflict with another active session's plate. |
 
-### 7.2 Automatically reallocate a parking space
+### 7.4 Automatically reallocate a parking space
 
 **POST** `/lots/{lot_id}/parking_sessions/{session_id}/reallocate`
 
@@ -540,7 +546,7 @@ No request body or query parameters. The administrator does not choose the targe
 | 409 | `PARKING_SESSION_ALREADY_EXITED` | Session is completed. |
 | 409 | `PARKING_LOT_FULL` | No alternative available space under the V3 two-state model. |
 
-### 7.3 Delete a parking session
+### 7.5 Delete a parking session
 
 **DELETE** `/lots/{lot_id}/parking_sessions/{session_id}`
 
@@ -606,10 +612,10 @@ This endpoint checks the supplied shared secret against the server-configured ke
 
 - Configure the shared secret through server environment variable `ADMIN_KEY`; do not commit a real key or provide an insecure default.
 - A missing or blank server key must fail closed: administrative access is denied (or server startup fails). The precise startup policy is an implementation decision.
-- The CLI sends the secret using `Authorization: Bearer <admin_key>` for menu verification and every administrative mutation, including a DELETE retry.
-- All protected endpoints validate the header independently on the server. Invalid credentials must be rejected before any administrative mutation, with `401 ADMIN_KEY_INVALID` and `WWW-Authenticate: Bearer`.
+- The CLI sends the secret using `Authorization: Bearer <admin_key>` for menu verification and every administrative request, including floor summaries, individual-space listings, refreshes of those views and a DELETE retry.
+- All protected endpoints validate the header independently on the server. Invalid credentials must be rejected before returning any protected availability data or performing any administrative mutation, with `401 ADMIN_KEY_INVALID` and `WWW-Authenticate: Bearer`.
 - Keep the key only for the current CLI admin-menu interaction, discard its reference on exit, and do not write it to URLs, output, logs, source code or persistent client configuration. Discarding a Java reference does not guarantee secure memory erasure.
-- Authentication verification responses are not cacheable (`Cache-Control: no-store`).
+- Authentication verification and administrator-only availability responses are not cacheable (`Cache-Control: no-store`), including authentication failures on those endpoints.
 - Bearer syntax here carries a static shared secret; this is not OAuth 2.0, JWT or a user identity system.
 - HTTP does not protect credentials in transit. Use only a trusted local environment. Production deployment requires HTTPS, stronger authentication, access controls and further security review.
 
@@ -702,7 +708,8 @@ The safety of retrying depends on the same stable resource identity, including t
 
 | Operation | Intended idempotency | V3 automatic recovery |
 | --- | --- | --- |
-| Availability/session/history GET | Yes (safe reads) | No general retry mechanism required |
+| Public lot availability/session/history GET | Yes (safe reads) | No general retry mechanism required |
+| Administrator-only floor/space availability GET | Yes (safe reads) | No general retry mechanism required; include the admin key on every request |
 | Admin verification GET | Yes (safe check) | No general retry mechanism required |
 | Vehicle entry POST | Not guaranteed | No automatic mutation replay |
 | Vehicle exit POST | Not guaranteed across visits | No automatic mutation replay |
@@ -724,30 +731,32 @@ The safety of retrying depends on the same stable resource identity, including t
 0. Exit
 ```
 
+- Main menu option 1 fetches only the public lot summary and displays total, occupied and available space counts. It does not fetch floor summaries or individual-space listings.
 - Display the assigned floor/space after successful entry, using the server-provided structured location.
 - Display duration and calculated fee after exit, without including the released space in the exit response.
 - Session lookup and history show the stored assignment information. The CLI must not interpret a historical space's `current_state` as the historical session's active state.
 
-### 11.2 Drill-down availability
+### 11.2 Administrator-only drill-down availability
 
-1. On menu entry, fetch lot summary and floor summaries.
+1. After successful admin-menu verification, select `View Detailed Parking Availability`. Fetch the public lot summary and the protected floor summaries; include the admin key in the floor-summary request.
 2. Display overall counts and a dynamically generated list of floors with their availability.
-3. On floor selection, fetch only that floor's individual spaces and display them in space-number order with clear available/occupied indicators (e.g., `O`/`X`).
-4. Provide a manual refresh of the selected floor using the existing GET endpoint; refresh the summary/floor list on returning to floor selection.
+3. On floor selection, fetch only that floor's individual spaces with the admin key and display them in space-number order with clear available/occupied indicators (e.g., `O`/`X`).
+4. Provide a manual refresh of the selected floor using the existing GET endpoint; refresh the summary/floor list on returning to floor selection. Include the admin key on every protected GET, including refreshes.
 5. Compute a displayed selected-floor count from the same individual-space response if it is shown alongside that response, avoiding mixed-snapshot counts in the detail view.
 
-Separate summary requests can show different points in time. Do not use displayed availability to choose or reserve a space on entry or reallocation. The client does not hard-code floor or space counts.
+Separate summary requests can show different points in time. Do not use displayed availability to choose or reserve a space on entry or reallocation. The client does not hard-code floor or space counts. On a protected read returning `401 ADMIN_KEY_INVALID`, do not display a protected result; report the authentication failure.
 
 ### 11.3 Administrator menu
 
 ```text
-1. Update License Plate
-2. Reallocate Parking Space
-3. Delete Parking Session
+1. View Detailed Parking Availability
+2. Update License Plate
+3. Reallocate Parking Space
+4. Delete Parking Session
 0. Return to Main Menu
 ```
 
-Prompt for the admin key and call the verification endpoint before entering the menu. Enter only upon `204`; otherwise deny menu access and display an appropriate failure. Administrative mutations identify the target by session ID and include the key every time. After a successful reallocation, display the new space label. For deletion, handle `204` without parsing JSON. Apply the explicit recovery policies in Section 10.
+Prompt for the admin key and call the verification endpoint before entering the menu. Enter only upon `204`; otherwise deny menu access and display an appropriate failure. Every protected request, including detailed availability reads, includes the key. Administrative mutations identify the target by session ID. After a successful reallocation, display the new space label. For deletion, handle `204` without parsing JSON. Apply the explicit recovery policies in Section 10.
 
 ## 12. Compatibility with V2
 
@@ -759,7 +768,7 @@ Prompt for the admin key and call the verification endpoint before entering the 
 | Session lookup | Same endpoint; adds required nested `parking_space`. |
 | Vehicle history | Same endpoint/query; session array elements add required nested `parking_space`; ordering remains unspecified. |
 
-The six new endpoints are floor summaries, floor space listing, plate correction, automatic reallocation, session deletion and admin key verification. Existing success codes, fee policy, plate validation and documented business error semantics are preserved where applicable.
+The six new endpoints are administrator-only floor summaries, administrator-only floor space listing, plate correction, automatic reallocation, session deletion and admin key verification. The public lot summary remains accessible without a key; the V2 client had no detailed availability endpoints. Existing success codes, fee policy, plate validation and documented business error semantics are preserved where applicable.
 
 The additional response fields are additive for tolerant JSON clients. Strict V2 deserializers may reject unknown properties, and V3 clients require the new assignment information; full backward compatibility is not guaranteed without testing. The V3 CLI and server are intended to be developed and verified against the same V3 contract. No migration of transient V2 in-memory sessions is promised.
 
@@ -815,6 +824,11 @@ Phase 1 is complete when this contract documents the agreed scope, assumptions, 
 | Delete completed session referencing a currently occupied space | 204; current assignment unaffected. |
 | Repeat deletion | 404 session-not-found; ID remains unavailable for reuse. |
 | Unauthorized mutation | 401; no parking state change. |
+| Public lot summary without admin key | 200 for a configured lot. |
+| Detailed availability with valid admin key | 200; floor summaries and floor-wide space listings match the documented DTOs and ordering. |
+| Detailed availability without a valid admin key | Both protected GET endpoints return 401 ADMIN_KEY_INVALID and WWW-Authenticate: Bearer; no protected availability data is disclosed. |
+| Main-menu availability | Fetches only the public lot summary; no protected detail requests. |
+| Administrator drill-down and refresh | Every protected availability GET includes the admin key; unauthorized responses do not display protected results. |
 | Failed transaction | Prior committed business state preserved. |
 | Application restart | Sessions, IDs and assignments preserved. |
 | Independent availability queries | Each response internally consistent; cross-request changes permitted. |
@@ -830,8 +844,8 @@ Phase 1 is complete when this contract documents the agreed scope, assumptions, 
 | 2 / #11 | Domain model and allocation policy |
 | 3 / #12 | MySQL schema and persistence |
 | 4 / #13 | Transaction management and concurrency control |
-| 5 / #14 | Administrative operations and authentication |
-| 6 / #15 | API client and CLI |
+| 5 / #14 | Administrative operations and authentication, including protection of detailed availability reads |
+| 6 / #15 | API client and CLI, including administrator-only detailed availability navigation |
 | 7 / #16 | Docker and Compose |
 | 8 / #17 | Integration testing, optional simulation and documentation |
 

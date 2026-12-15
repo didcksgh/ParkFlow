@@ -59,7 +59,7 @@ The objective is to reduce unnecessary parking-space searches while maintaining 
 | --- | --- | --- |
 | `lot_id` | `int` | Positive; only lot 1 is configured initially. |
 | `session_id` | `long` | Positive; server-generated; unique within a lot; never reused after hard deletion or restart. |
-| `space_id` | `long` | Positive; independent surrogate identifier; stable across restarts. |
+| `space_id` | `int` | Positive; independent surrogate identifier; stable across restarts. |
 | `floor_number` | `int` | Positive; identifies a floor within a lot. |
 | `space_number` | `int` | Positive; identifies a space within a floor. |
 | `plate_number` | `String` | Validated according to the existing V2 license plate rules. |
@@ -621,7 +621,7 @@ This endpoint checks the supplied shared secret against the server-configured ke
 | --- | --- | --- |
 | `SpaceSummaryResponse` | `total_space_count`: int; `occupied_space_count`: int; `available_space_count`: int | Unchanged |
 | `FloorSummaryResponse` | `floor_number`: int; `space_summary`: SpaceSummaryResponse | New |
-| `ParkingSpaceResponse` | `space_id`: long; `floor_number`: int; `space_number`: int; `current_state`: ParkingSpaceState | New |
+| `ParkingSpaceResponse` | `space_id`: int; `floor_number`: int; `space_number`: int; `current_state`: ParkingSpaceState | New |
 | `VehicleEntryRequest` | `plate_number`: String | Unchanged |
 | `VehicleEntryResponse` | `lot_id`: int; `session_id`: long; `parking_space`: ParkingSpaceResponse | Extended |
 | `VehicleExitRequest` | `plate_number`: String | Unchanged |

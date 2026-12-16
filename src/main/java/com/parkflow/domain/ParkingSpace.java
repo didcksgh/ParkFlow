@@ -44,14 +44,14 @@ public class ParkingSpace {
         return currentState == ParkingSpaceState.AVAILABLE;
     }
 
-    public void allocate() {
+    void allocate() {
         if(currentState == ParkingSpaceState.OCCUPIED) {
             throw new IllegalStateException("Parking space is already occupied");
         }
         currentState = ParkingSpaceState.OCCUPIED;
     }
 
-    public void release() {
+    void release() {
         if(currentState == ParkingSpaceState.AVAILABLE) {
             throw new IllegalStateException("Parking space is already empty");
         }

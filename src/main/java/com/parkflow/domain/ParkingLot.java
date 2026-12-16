@@ -90,14 +90,15 @@ public class ParkingLot {
     }
 
     public synchronized List<ParkingSpaceSnapshot> getFloorSpaces(int floorNumber) {
-        if(!lot.containsKey(floorNumber)) {
+        ParkingFloor floor = lot.get(floorNumber);
+        if(floor == null) {
             throw new ParkingException(
                 ParkingFailure.FLOOR_NOT_FOUND, 
                 "Parking floor is not found."
             );
         }
 
-        return lot.get(floorNumber).getSpaceSnapshots();
+        return floor.getSpaceSnapshots();
     }
 
     public synchronized long enter(Vehicle car, Clock entryTime) {

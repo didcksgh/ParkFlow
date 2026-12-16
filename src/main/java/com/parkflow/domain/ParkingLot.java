@@ -21,7 +21,12 @@ public class ParkingLot {
     private final static int FARE = 1000;
     private final static int MINUTES = 10;
 
-    public ParkingLot(List<Integer> floorCapacities) {
+    private final AllocationStrategy allocaationStrategy;
+
+    public ParkingLot(
+        List<Integer> floorCapacities,
+        AllocationStrategy allocationStrategy
+    ) {
         //check arguoment validity
         if(floorCapacities == null) {
             throw new IllegalArgumentException("List of floor capacities can't be null.");
@@ -31,6 +36,10 @@ public class ParkingLot {
             if(floorCapacities.get(i) == null || floorCapacities.get(i) < 0) {
                 throw new IllegalArgumentException("Capacity can't be null or negative.");
             }
+        }
+
+        if(allocationStrategy == null) {
+            throw new IllegalArgumentException("Allocation strategy can't be null.");
         }
 
         //create the parking lot
@@ -48,6 +57,7 @@ public class ParkingLot {
 
         recordsById = new HashMap<>();
         recordsByPlate = new HashMap<>();
+        this.allocaationStrategy = allocationStrategy;
     }
 
     private List<ParkingFloor> getOrderedFloors() {
@@ -111,14 +121,21 @@ public class ParkingLot {
                 throw new ParkingException(ParkingFailure.VEHICLE_ALREADY_PARKED, "Vehicle already parked: " + plateNumber);
             }
         }
-        //check if there's a empty space
-        if(getavailableSpace() <= 0) {
-            throw new ParkingException(ParkingFailure.LOT_FULL, "Parking lot full");
-        }
 
+        //search the available space
+        ParkingSpace selectedSpace = allocaationStrategy
+        .findAvailableSpace(getOrderedFloors())
+        .orElseThrow(() -> new ParkingException(
+                ParkingFailure.LOT_FULL,
+                "Parking lot full."
+            )
+        );
+        
         long sessionId = nextSessionId++;
 
-        ParkingRecord record = new ParkingRecord(sessionId, plateNumber, entryTime);
+        ParkingRecord record = new ParkingRecord(sessionId, plateNumber, entryTime, selectedSpace);
+
+        selectedSpace.allocate();
 
         recordsByPlate.putIfAbsent(car.getPlateNumber(), new ArrayList<>());
         recordsByPlate.get(car.getPlateNumber()).add(record);
@@ -172,12 +189,24 @@ public class ParkingLot {
 
         }
 
+        ParkingSpace usedSpace = record.getParkingSpace();
+
+        if(usedSpace.isAvailable()) {
+            throw new IllegalStateException(
+                "Active session references an available parking space. "
+                + "Session ID: " + sessionId
+                + ", Space ID: " + usedSpace.getSpaceId()
+            );
+        }
+
         //record the exit time
         Instant exitTime = Instant.now(exitClock);
         
         //calculate the fee
         long fee = calculateFee(record.getEnter(), exitTime);
         record.completeExit(exitTime, fee);
+
+        usedSpace.release();
 
         long parkingDurationMin = Duration.between(
             record.getEnter(), exitTime).toMinutes();

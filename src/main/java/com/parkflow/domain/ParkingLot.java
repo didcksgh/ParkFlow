@@ -237,13 +237,16 @@ public class ParkingLot {
         if(record == null) {
             throw new ParkingException(ParkingFailure.SESSION_NOT_FOUND, "Parking session not found: " + sessionId);
         }
+        ParkingSpace space = record.getParkingSpace();
 
         return new ParkingSessionSnapshot(
             sessionId,
             record.getPlateNumber(),
             record.getEnter(),
             record.getOut(),
-            record.getFee()
+            record.getFee(),
+            space.getFloorNumber(),
+            space.getSpaceNumber()
         );
     }
 

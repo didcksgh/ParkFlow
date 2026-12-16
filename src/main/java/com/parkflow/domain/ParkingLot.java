@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import com.parkflow.exception.ParkingException;
 import com.parkflow.exception.ParkingFailure;
@@ -21,7 +22,7 @@ public class ParkingLot {
     private final static int FARE = 1000;
     private final static int MINUTES = 10;
 
-    private final AllocationStrategy allocaationStrategy;
+    private final AllocationStrategy allocationStrategy;
 
     public ParkingLot(
         List<Integer> floorCapacities,
@@ -57,7 +58,7 @@ public class ParkingLot {
 
         recordsById = new HashMap<>();
         recordsByPlate = new HashMap<>();
-        this.allocaationStrategy = allocationStrategy;
+        this.allocationStrategy = allocationStrategy;
     }
 
     private List<ParkingFloor> getOrderedFloors() {
@@ -114,16 +115,17 @@ public class ParkingLot {
     public synchronized long enter(Vehicle car, Clock entryTime) {
         String plateNumber = car.getPlateNumber();
 
-        //check if the car previously left the parking lot
-        //wihtout proper exit record
-        if(recordsByPlate.get(plateNumber) != null && !recordsByPlate.get(plateNumber).isEmpty()) {
-            if(recordsByPlate.get(plateNumber).getLast().getOut() == null) {
-                throw new ParkingException(ParkingFailure.VEHICLE_ALREADY_PARKED, "Vehicle already parked: " + plateNumber);
-            }
+        //Prevent duplicate entry when an active session already exists
+        if(findActiveSession(plateNumber).isPresent()) {
+            throw new ParkingException(
+                ParkingFailure.VEHICLE_ALREADY_PARKED, 
+                "Vehicle already parked: " + plateNumber
+            );
         }
+        
 
         //search the available space
-        ParkingSpace selectedSpace = allocaationStrategy
+        ParkingSpace selectedSpace = allocationStrategy
         .findAvailableSpace(getOrderedFloors())
         .orElseThrow(() -> new ParkingException(
                 ParkingFailure.LOT_FULL,
@@ -133,31 +135,22 @@ public class ParkingLot {
         
         long sessionId = nextSessionId++;
 
-        ParkingRecord record = new ParkingRecord(sessionId, plateNumber, entryTime, selectedSpace);
+        ParkingRecord record = new ParkingRecord(
+            sessionId, 
+            plateNumber, 
+            entryTime, 
+            selectedSpace
+        );
 
         selectedSpace.allocate();
 
-        recordsByPlate.putIfAbsent(car.getPlateNumber(), new ArrayList<>());
-        recordsByPlate.get(car.getPlateNumber()).add(record);
-
+        recordsByPlate
+        .computeIfAbsent(plateNumber, key -> new ArrayList<>())
+        .add(record);
+        
         recordsById.put(sessionId, record);
 
         return sessionId;
-    }
-
-    public synchronized boolean searchCar(String plateNumber) {
-        return recordsByPlate.get(plateNumber) != null 
-        && recordsByPlate.get(plateNumber).getLast().getOut() == null;
-    }
-
-    public synchronized void printParkedCarList() {
-        System.out.println("Cars currently parked in the building: ");
-        for(Map.Entry<String, List<ParkingRecord>> entry : recordsByPlate.entrySet()) {
-            if(entry.getValue().getLast().getOut() == null) {
-                System.out.println(entry.getKey());
-
-            } 
-        }
     }
 
     public synchronized ParkingExitResult exit(Vehicle car, Clock exitClock) {
@@ -165,27 +158,40 @@ public class ParkingLot {
         List<ParkingRecord> records = recordsByPlate.get(plateNumber);
 
         if(records == null || records.isEmpty()) {
-            throw new ParkingException(ParkingFailure.SESSION_NOT_FOUND, "Parking session not found for the plate: " + plateNumber);
+            throw new ParkingException(
+                ParkingFailure.SESSION_NOT_FOUND, 
+                "Parking session not found for the plate: " + plateNumber
+            );
         }
 
-        ParkingRecord lastRecord = records.getLast();
+        ParkingRecord activeRecord = findActiveSession(plateNumber)
+        .orElseThrow(() -> new ParkingException(
+            ParkingFailure.SESSION_ALREADY_CLOSED,
+            "Parking session already exited.")
+        );
 
-        return exit(lastRecord.getSessionId(), exitClock);
+        return exit(activeRecord.getSessionId(), exitClock);
     }
 
-    public synchronized ParkingExitResult exit(long sessionId, Clock exitClock) {
+    private ParkingExitResult exit(long sessionId, Clock exitClock) {
         ParkingRecord record = recordsById.get(sessionId);
 
         //check if the car is in the records
         if(record == null) {
-            throw new ParkingException(ParkingFailure.SESSION_NOT_FOUND, "Parking session not found: " + sessionId);
+            throw new ParkingException(
+                ParkingFailure.SESSION_NOT_FOUND, 
+                "Parking session not found: " + sessionId
+            );
         }
 
         //check if the car is in out record
         //For v1, there's not pre-paid system
         //the last out should be null for a valid parking car
         if(record.getOut() != null) {
-            throw new ParkingException(ParkingFailure.SESSION_ALREADY_CLOSED, "Parking session already exited: " + sessionId);
+            throw new ParkingException(
+                ParkingFailure.SESSION_ALREADY_CLOSED, 
+                "Parking session already exited: " + sessionId
+            );
 
         }
 
@@ -264,5 +270,18 @@ public class ParkingLot {
 
         return List.copyOf(snapshots);
 
+    }
+
+    private Optional<ParkingRecord> findActiveSession(String plateNumber) {
+        List<ParkingRecord> records = recordsByPlate.get(plateNumber);
+
+        if(records == null) return Optional.empty();
+
+        for(ParkingRecord record : records) {
+            if(record.getOut() == null) {
+                return Optional.of(record);
+            }
+        }
+        return Optional.empty();
     }
 }

@@ -204,16 +204,55 @@ public class ParkingApiClient {
         throw buildApiException(response);
     }
     
-    public List<FloorSummaryResponse> getFloorSummaries() 
+    public List<FloorSummaryResponse> getFloorSummaries(int lotId) 
         throws ParkingApiException, IOException, InterruptedException{
         
+        HttpRequest request = HttpRequest.newBuilder()
+            .uri(baseUri.resolve("/lots/" + lotId + "/floors"))
+            .timeout(REQUEST_TIMEOUT)
+            .GET()
+            .build();
+
+        HttpResponse<String> response = httpClient.send(
+            request, 
+            HttpResponse.BodyHandlers.ofString()
+        );
+
+        int status = response.statusCode();
+
+        if(status == 200) {
+            return jsonMapper.readValue(
+                response.body(), 
+                new TypeReference<List<FloorSummaryResponse>>() {}
+            );
+        }
         
-        throw buildApiException(null);
+        throw buildApiException(response);
     }
 
-    public List<ParkingSpaceResponse> getFloorSpaces() 
+    public List<ParkingSpaceResponse> getFloorSpaces(int lotId, int floorNumber) 
         throws ParkingApiException, IOException, InterruptedException{
         
-        throw buildApiException(null);
+        HttpRequest request = HttpRequest.newBuilder()
+            .uri(baseUri.resolve("/lots/" + lotId + "/floors/" + floorNumber + "/spaces"))
+            .timeout(REQUEST_TIMEOUT)
+            .GET()
+            .build();
+
+        HttpResponse<String> response = httpClient.send(
+            request, 
+            HttpResponse.BodyHandlers.ofString()
+        );
+
+        int status = response.statusCode();
+
+        if(status == 200) {
+            return jsonMapper.readValue(
+                response.body(), 
+                new TypeReference<List<ParkingSpaceResponse>>() {}
+            );
+        }
+            
+        throw buildApiException(response);
     }
 }

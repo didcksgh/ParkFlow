@@ -1,12 +1,15 @@
 # ParkFlow V3 — REST API Contract
 
-**Status:** V3 design specification — Phase 2 in progress (revised access policy)  
+**Status:** V3 design specification — Phase 2 implementation reviewed; build and tests pending  
 **Version:** V3 — Parking Space Allocation & Management  
 **Tracking issue:** [#10 — Define Requirements and API Contract](https://github.com/didcksgh/ParkFlow/issues/10)  
+**Current implementation issue:** [#11 — Implement Parking Space Allocation](https://github.com/didcksgh/ParkFlow/issues/11)  
 **Base URL (local development):** `http://localhost:8080`  
 **Media type:** `application/json` for requests and responses with JSON bodies
 
-> This document defines intended V3 behavior, not a claim that V3 has been implemented or tested. The V2 contract remains available in `docs/api/api-contract.md` at Git tag `v2.0.0`.
+> This document defines intended V3 behavior, including the revised assignment response shape and error handling agreed during Phase 2. It is not a claim that V3 has been implemented or tested in full. The V2 contract remains available in `docs/api/api-contract.md` at Git tag `v2.0.0`.
+>
+> **Phase 2 implementation boundary:** The in-memory allocation workflow, DTO mapping, REST/client integration and public CLI changes have been reviewed at source level; build and runtime verification remain pending. Restart durability, database transaction/concurrency guarantees, administrator authentication and administrative mutations are later-phase requirements. The detailed availability GET endpoints are not yet protected by admin-key validation; do not expose the interim implementation to untrusted users or networks.
 
 ## 1. Problem definition and objective
 
@@ -132,7 +135,7 @@ All listed changes in a mutation are atomic. There is no independent public API 
 
 ## 5. Endpoint catalog
 
-Public means no admin key is required by this prototype, not that the application is intended for Internet exposure. Admin means a valid admin key is required for every request, including read-only detailed availability queries. Public session and history responses continue to include their assigned-space information; only the floor summaries and floor-wide space listings are restricted by this revision.
+Public means no admin key is required by this prototype, not that the application is intended for Internet exposure. Admin means a valid admin key is required for every request, including read-only detailed availability queries. Public entry, session and history responses expose only `floor_number` and `space_number` as assignment information, directly on their response DTOs. They do not expose `space_id` or `current_state`. Detailed availability reads and administrative mutations remain protected in the target V3 contract.
 
 | Method | Endpoint | Success | Access |
 | --- | --- | --- | --- |
@@ -196,12 +199,8 @@ No request body or query parameters.
 {
   "lot_id": 1,
   "session_id": 130,
-  "parking_space": {
-    "space_id": 18,
-    "floor_number": 2,
-    "space_number": 3,
-    "current_state": "OCCUPIED"
-  }
+  "floor_number": 2,
+  "space_number": 3
 }
 ```
 
@@ -211,7 +210,7 @@ No request body or query parameters.
 - A plate may have many completed sessions but no more than one active session within the lot.
 - A failed or rejected entry creates no session and consumes no space.
 - Successful response includes a `Location` header identifying the newly created session.
-- The returned state is the result of the successful allocation, not a guarantee that no later operation will change it.
+- `floor_number` and `space_number` identify the space assigned by this successful entry. They describe the operation result, not a guarantee that a later operation has not changed the assignment by the time the response is received. Neither `space_id` nor `current_state` is included.
 
 | HTTP status | Error code | Condition |
 | --- | --- | --- |
@@ -274,16 +273,12 @@ Active session:
   "entry_time": "2026-12-14T00:00:00Z",
   "exit_time": null,
   "parking_fee_krw": null,
-  "parking_space": {
-    "space_id": 18,
-    "floor_number": 2,
-    "space_number": 3,
-    "current_state": "OCCUPIED"
-  }
+  "floor_number": 2,
+  "space_number": 3
 }
 ```
 
-Completed session (example after release, before any later allocation):
+Completed session (last assigned location retained):
 
 ```json
 {
@@ -292,19 +287,15 @@ Completed session (example after release, before any later allocation):
   "entry_time": "2026-12-14T00:00:00Z",
   "exit_time": "2026-12-14T01:00:00Z",
   "parking_fee_krw": 3000,
-  "parking_space": {
-    "space_id": 18,
-    "floor_number": 2,
-    "space_number": 3,
-    "current_state": "AVAILABLE"
-  }
+  "floor_number": 2,
+  "space_number": 3
 }
 ```
 
 - Returns the specified session, not necessarily the latest visit for the plate.
-- For an active session, `parking_space` identifies its current assignment; for a completed session, it identifies its last assignment.
-- `parking_space.current_state` is the space's state at the response read point. A completed session may therefore reference a space currently marked `OCCUPIED` by another vehicle. This does not indicate that the completed session is active.
-- Session activity is determined by `exit_time`, not by `parking_space.current_state`.
+- For an active session, `floor_number` and `space_number` identify its assignment at the response read point; for a completed session, they identify its last assignment.
+- The response does not include `space_id` or `current_state`. A completed session may refer to a location subsequently assigned to another vehicle; the historical reference does not establish present availability.
+- Session activity is determined by `exit_time`: null means active; non-null means completed.
 - Only the latest assignment within a single session is retained. All visits remain in history unless explicitly hard-deleted.
 - A hard-deleted session is no longer retrievable.
 
@@ -329,12 +320,8 @@ Required query parameter: `plate_number` (`String`, V2 plate validation applies)
     "entry_time": "2026-12-12T09:00:00Z",
     "exit_time": "2026-12-12T10:00:00Z",
     "parking_fee_krw": 3000,
-    "parking_space": {
-      "space_id": 3,
-      "floor_number": 1,
-      "space_number": 3,
-      "current_state": "AVAILABLE"
-    }
+    "floor_number": 1,
+    "space_number": 3
   },
   {
     "session_id": 130,
@@ -342,12 +329,8 @@ Required query parameter: `plate_number` (`String`, V2 plate validation applies)
     "entry_time": "2026-12-14T00:00:00Z",
     "exit_time": null,
     "parking_fee_krw": null,
-    "parking_space": {
-      "space_id": 18,
-      "floor_number": 2,
-      "space_number": 3,
-      "current_state": "OCCUPIED"
-    }
+    "floor_number": 2,
+    "space_number": 3
   }
 ]
 ```
@@ -356,8 +339,8 @@ If no sessions match, return `200 OK` with `[]`.
 
 - Returns all retained visits matching the current stored plate in the requested lot. An administrative plate correction changes which plate history contains the corrected session.
 - Hard-deleted sessions do not appear in results.
-- Every session contains its current or last assigned space; intermediate reallocation history is not stored.
-- The `current_state` field has the same meaning as in individual session lookup.
+- Every session contains its current or last assigned location through the top-level `floor_number` and `space_number` fields; intermediate reallocation history is not stored.
+- As with individual session lookup, neither `space_id` nor `current_state` is returned. Session activity is determined by `exit_time`.
 - Result order remains unspecified, as in V2. Clients must not assume that the last array item is the latest visit.
 - No per-plate retention cap or pagination is introduced in V3.
 
@@ -455,7 +438,7 @@ Example excerpt for floor 2 (the actual response contains all configured spaces 
 
 - Returns all spaces on the specified floor, sorted by ascending `space_number`.
 - `floor_number` remains in every DTO so the same independently meaningful `ParkingSpaceResponse` can be reused across APIs.
-- A full floor still returns `200 OK` with all its spaces.
+- A full floor still returns `200 OK` with all its spaces. An existing floor with no configured spaces returns `200 OK` with `[]`; a nonexistent floor returns `404 PARKING_FLOOR_NOT_FOUND`.
 - `current_state` represents logical allocation state at the read point, not physical occupancy.
 
 | HTTP status | Error code | Condition |
@@ -485,12 +468,8 @@ Example excerpt for floor 2 (the actual response contains all configured spaces 
   "entry_time": "2026-12-14T00:00:00Z",
   "exit_time": null,
   "parking_fee_krw": null,
-  "parking_space": {
-    "space_id": 18,
-    "floor_number": 2,
-    "space_number": 3,
-    "current_state": "OCCUPIED"
-  }
+  "floor_number": 2,
+  "space_number": 3
 }
 ```
 
@@ -499,7 +478,7 @@ Example excerpt for floor 2 (the actual response contains all configured spaces 
 - An active session cannot be changed to a plate already belonging to another active session in the same lot.
 - A completed session may be changed to a plate that has other completed or active sessions; historical duplication does not violate active uniqueness.
 - Setting the same plate again succeeds with `200 OK` and no business-state change.
-- Session ID, timestamps, fees and space assignment remain unchanged.
+- Session ID, timestamps, fees and space assignment remain unchanged. The response uses the same flattened location fields as individual session lookup.
 - Validation of active uniqueness and the update must be atomic and safe against concurrent entry or correction.
 - This particular PATCH is idempotent in its intended effect when repeated against the same resource without intervening conflicting operations. PATCH as an HTTP method is not inherently idempotent.
 
@@ -629,20 +608,20 @@ This endpoint checks the supplied shared secret against the server-configured ke
 | `FloorSummaryResponse` | `floor_number`: int; `space_summary`: SpaceSummaryResponse | New |
 | `ParkingSpaceResponse` | `space_id`: int; `floor_number`: int; `space_number`: int; `current_state`: ParkingSpaceState | New |
 | `VehicleEntryRequest` | `plate_number`: String | Unchanged |
-| `VehicleEntryResponse` | `lot_id`: int; `session_id`: long; `parking_space`: ParkingSpaceResponse | Extended |
+| `VehicleEntryResponse` | `lot_id`: int; `session_id`: long; `floor_number`: int; `space_number`: int | Extended |
 | `VehicleExitRequest` | `plate_number`: String | Unchanged |
 | `VehicleExitResponse` | `parking_duration_min`: long; `parking_fee_krw`: long | Unchanged |
-| `ParkingSessionResponse` | `session_id`: long; `plate_number`: String; `entry_time`: Instant; `exit_time`: Instant; `parking_fee_krw`: Long; `parking_space`: ParkingSpaceResponse | Extended |
+| `ParkingSessionResponse` | `session_id`: long; `plate_number`: String; `entry_time`: Instant; `exit_time`: Instant; `parking_fee_krw`: Long; `floor_number`: int; `space_number`: int | Extended |
 | `UpdateLicensePlateRequest` | `plate_number`: String | New |
 | `ErrorResponse` | `error_code`: String; `msg`: String | Unchanged |
 
 `ParkingSpaceState` is a new Java enum with exactly two serialized string values: `AVAILABLE` and `OCCUPIED`.
 
-All listed fields are required and non-null in successful V3 DTOs except `ParkingSessionResponse.exit_time` and `ParkingSessionResponse.parking_fee_krw`, which are explicitly null for active sessions. All counts, durations and fees are nonnegative. All nested DTOs use the same snake_case convention. Plate correction reuses `ParkingSessionResponse`; reallocation returns `ParkingSpaceResponse` directly. Floor and space collections are JSON arrays.
+All listed fields are required and non-null in successful V3 DTOs except `ParkingSessionResponse.exit_time` and `ParkingSessionResponse.parking_fee_krw`, which are explicitly null for active sessions. All counts, durations and fees are nonnegative. All nested DTOs use the same snake_case convention. `VehicleEntryResponse` and `ParkingSessionResponse` expose the assignment location as top-level fields, without `space_id` or `current_state`. Plate correction reuses `ParkingSessionResponse`; administrator-only detailed space listing and reallocation retain the full `ParkingSpaceResponse`. Floor and space collections are JSON arrays.
 
 ### 9.2 Shared error format
 
-Documented application/business errors use `ErrorResponse`:
+Documented application/business errors and explicitly handled internal state errors use `ErrorResponse`:
 
 ```json
 {
@@ -663,14 +642,29 @@ HTTP status is conveyed by the response status line. The client branches on HTTP
 | 409 Conflict | `VEHICLE_ALREADY_PARKED` | Active plate uniqueness conflict. |
 | 409 Conflict | `PARKING_LOT_FULL` | No available space for entry or automatic reallocation. |
 | 409 Conflict | `PARKING_SESSION_ALREADY_EXITED` | Exit with only completed history, or reallocation of a completed session. |
+| 500 Internal Server Error | `INTERNAL_SERVER_ERROR` | Unexpected internal state error handled by the application. |
 
-Malformed JSON, invalid path parameter types/ranges, unsupported media types and unexpected database/server failures must not be misrepresented as successful operations. Standard HTTP 4xx/5xx responses apply as appropriate. Exact additional common error codes, validation precedence for multiple simultaneous invalid inputs and contention-error mappings are deferred to implementation; the eight listed business error codes are the agreed catalog. Unexpected failures must not expose credentials, stack traces or database internals to clients.
+An unexpected `IllegalStateException` handled by `GlobalExceptionHandler` returns **500 Internal Server Error** with a generic response:
+
+```json
+{
+  "error_code": "INTERNAL_SERVER_ERROR",
+  "msg": "An unexpected internal server error occurred"
+}
+```
+
+The server logs the exception and stack trace at ERROR level rather than exposing internal exception details to the client. This handler does not by itself roll back domain changes; atomicity and transaction guarantees remain subject to the appropriate implementation phase.
+
+Malformed JSON, invalid path parameter types/ranges, unsupported media types and other unexpected database/server failures must not be misrepresented as successful operations. Standard HTTP 4xx/5xx responses apply as appropriate. The eight existing application/business error codes remain unchanged, with the additional internal-error code above. Exact additional common error codes, validation precedence for multiple simultaneous invalid inputs and contention-error mappings are deferred to implementation. Unexpected failures must not expose credentials, stack traces or database internals to clients. Not every HTTP error is guaranteed to use `ErrorResponse`; see Section 10.1.
 
 ## 10. Client network failure and retry policy
 
 ### 10.1 General rules
 
 - Distinguish a received HTTP error from a transport failure such as an `IOException` or timeout with no definitive mutation response.
+- When a response has an unexpected HTTP status for the requested operation, the API client attempts to deserialize its body as `ErrorResponse`, regardless of the status code. If the resulting object is non-null and both `error_code` and `msg` are non-null and nonblank, preserve the received status, code and message in `ParkingApiException`.
+- If error-body deserialization fails with a Jackson exception or the resulting object/fields are invalid (including empty, malformed or incompatible bodies), return a client-side `ParkingApiException` with the original HTTP status, error code `UNEXPECTED_HTTP_RESPONSE` and message `Unexpected http response: <status>`. This fallback code is generated by the client, not part of the server error-code catalog. Do not parse the body again or infer that a mutation was rolled back.
+- This fallback covers error responses; successful-response deserialization failures require separate handling and are not covered by this rule.
 - A transport failure does not establish whether the server received, committed or rejected the request.
 - A successful follow-up GET describes the current state, not proof of the original mutation's outcome. The original request might still be in flight or another operation might have intervened.
 - Do not implement unbounded retries or automatically replay arbitrary state-changing operations.
@@ -732,9 +726,10 @@ The safety of retrying depends on the same stable resource identity, including t
 ```
 
 - Main menu option 1 fetches only the public lot summary and displays total, occupied and available space counts. It does not fetch floor summaries or individual-space listings.
-- Display the assigned floor/space after successful entry, using the server-provided structured location.
+- Display the assigned location after successful entry using the top-level `floor_number` and `space_number`. Format it as `B<floor_number>-<space_number>`, padding the space number to a minimum of two digits (e.g., `B2-03`, `B3-100`). The label is generated by the CLI, not returned by the API.
 - Display duration and calculated fee after exit, without including the released space in the exit response.
-- Session lookup and history show the stored assignment information. The CLI must not interpret a historical space's `current_state` as the historical session's active state.
+- Session lookup and history show the current or last assigned location using the same display format as entry. The CLI uses `exit_time` to distinguish active and completed sessions; historical location does not indicate current occupancy.
+- Display received application errors using their HTTP status, error code and message, including the client-generated fallback for an invalid error body (Section 10.1).
 
 ### 11.2 Administrator-only drill-down availability
 
@@ -763,10 +758,10 @@ Prompt for the admin key and call the verification endpoint before entering the 
 | Existing operation | V3 contract change |
 | --- | --- |
 | Lot summary | Same endpoint and response DTO. |
-| Vehicle entry | Same endpoint, request, success status and Location header; adds required nested `parking_space` response. |
+| Vehicle entry | Same endpoint, request, success status and Location header; adds required top-level `floor_number` and `space_number` fields. |
 | Vehicle exit | Same endpoint and request/response shape; releases individual assignment internally. |
-| Session lookup | Same endpoint; adds required nested `parking_space`. |
-| Vehicle history | Same endpoint/query; session array elements add required nested `parking_space`; ordering remains unspecified. |
+| Session lookup | Same endpoint; adds required top-level `floor_number` and `space_number` fields. |
+| Vehicle history | Same endpoint/query; session array elements add required top-level `floor_number` and `space_number` fields; ordering remains unspecified. |
 
 The six new endpoints are administrator-only floor summaries, administrator-only floor space listing, plate correction, automatic reallocation, session deletion and admin key verification. The public lot summary remains accessible without a key; the V2 client had no detailed availability endpoints. Existing success codes, fee policy, plate validation and documented business error semantics are preserved where applicable.
 
@@ -814,7 +809,13 @@ Phase 1 is complete when this contract documents the agreed scope, assumptions, 
 | Concurrent entries for different plates | No duplicate active space assignment or capacity overflow. |
 | Concurrent entries/correction for the same plate | At most one active session for the plate. |
 | Exit | Session completes; space becomes available unless a subsequent transaction assigns it. |
-| Historical session queried after its space is reassigned | Last space identity is retained; current state may be OCCUPIED; historical session remains completed. |
+| Historical session queried after its space is reassigned | Last assigned floor/space is retained; neither space ID nor current state is exposed; the historical session remains completed. |
+| Entry, session lookup and history response shape | Top-level `floor_number` and `space_number` present; no nested assignment object, space ID or current state. |
+| Driver CLI assignment display | Entry, session lookup and history use labels such as B2-03; numbers greater than 99 are not truncated. |
+| Existing empty floor / nonexistent floor | Empty floor returns 200 and `[]`; nonexistent floor returns 404 `PARKING_FLOOR_NOT_FOUND` (with valid credentials once authentication is implemented). |
+| Handled internal state error | 500 `INTERNAL_SERVER_ERROR`; generic client message; exception and stack trace recorded in server log. |
+| HTTP error with valid ErrorResponse | API client preserves the original status, error code and message, including a documented 500 response. |
+| HTTP error with malformed, empty or invalid ErrorResponse | API client returns `UNEXPECTED_HTTP_RESPONSE` with the original status. |
 | Reallocation succeeds | Highest-priority alternative selected; original released; active count unchanged by operation. |
 | Reallocation fails with no alternative | 409; original assignment intact. |
 | Plate correction to same value | 200; business state unchanged. |

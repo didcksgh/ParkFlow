@@ -152,6 +152,10 @@ public class ConsoleController {
         
     }
 
+    private String formatParkingLocation(int floorNumber, int spaceNumber) {
+        return "B%d-%02d".formatted(floorNumber, spaceNumber);
+    }
+
     private void printMenu() {
         out.println("========== ParkFlow ==========");
         out.println("1. View Available Parking Spaces");
@@ -176,6 +180,7 @@ public class ConsoleController {
         out.println("Vehicle entered successfully.");
         out.println("Lot ID: " + res.lotId());
         out.println("Session ID: " + res.sessionId());
+        out.println("Assigned Parking Space: " + formatParkingLocation(res.floorNumber(), res.spaceNumber()));
     }
 
     private void printExitResponse(VehicleExitResponse res) {
@@ -200,8 +205,8 @@ public class ConsoleController {
         }else {
             out.println("Parking Fee: Not calculated yet");
         }
-        out.println("=====================================");
-        
+        out.println("Assigned Parking Space: " + formatParkingLocation(res.floorNumber(), res.spaceNumber()));
+        out.println("=====================================");     
     }
 
     private void printParkingHistory(List<ParkingSessionResponse> res) {
@@ -216,5 +221,4 @@ public class ConsoleController {
         }
         out.println("=====================================");
     }
-    
 }

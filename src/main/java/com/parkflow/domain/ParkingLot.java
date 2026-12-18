@@ -112,7 +112,7 @@ public class ParkingLot {
         return floor.getSpaceSnapshots();
     }
 
-    public synchronized long enter(Vehicle car, Clock entryTime) {
+    public synchronized ParkingEntryResult enter(Vehicle car, Clock entryTime) {
         String plateNumber = car.getPlateNumber();
 
         //Prevent duplicate entry when an active session already exists
@@ -150,7 +150,7 @@ public class ParkingLot {
         
         recordsById.put(sessionId, record);
 
-        return sessionId;
+        return new ParkingEntryResult(sessionId, selectedSpace.getFloorNumber(), selectedSpace.getSpaceNumber());
     }
 
     public synchronized ParkingExitResult exit(Vehicle car, Clock exitClock) {

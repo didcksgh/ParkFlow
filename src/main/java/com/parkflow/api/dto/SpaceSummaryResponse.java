@@ -8,9 +8,10 @@ public record SpaceSummaryResponse(
     int availableSpaceCount
 ) {
     public static SpaceSummaryResponse from(SpaceSummary summary) {
-        return new SpaceSummaryResponse(summary.totalSpaceCount(), 
-        summary.occupiedSpaceCount(), 
-        summary.availableSpaceCount()
+        return new SpaceSummaryResponse(
+            summary.totalSpaceCount(), 
+            summary.occupiedSpaceCount(), 
+            summary.availableSpaceCount()
         );
     }
 }

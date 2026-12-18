@@ -2,6 +2,6 @@ package com.parkflow.domain;
 
 public record ParkingEntryResult(
     long sessionId,
-    int floorNumberl,
+    int floorNumber,
     int spaceNumber
 ) {}

@@ -21,7 +21,6 @@ public class ParkingSpace {
         this.floorNumber = floorNumber;
         this.spaceNumber = spaceNumber;
         this.currentState = ParkingSpaceState.AVAILABLE;
-
     }
 
     public int getSpaceId() {

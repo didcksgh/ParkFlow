@@ -2,10 +2,10 @@ package com.parkflow.api.client;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
-import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.IOException;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -14,40 +14,62 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
-import java.io.IOException;
-import java.net.InetSocketAddress;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
+import com.parkflow.api.dto.FloorSummaryResponse;
 import com.parkflow.api.dto.ParkingSessionResponse;
+import com.parkflow.api.dto.ParkingSpaceResponse;
 import com.parkflow.api.dto.SpaceSummaryResponse;
 import com.parkflow.api.dto.VehicleEntryRequest;
 import com.parkflow.api.dto.VehicleEntryResponse;
 import com.parkflow.api.dto.VehicleExitRequest;
 import com.parkflow.api.dto.VehicleExitResponse;
 import com.parkflow.api.exception.ParkingApiException;
+import com.parkflow.domain.ParkingSpaceState;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 
+import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
-public class ParkingApiClientTest {
+class ParkingApiClientTest {
+    private static final String PLATE_NUMBER = "123가4567";
+    private static final String SESSIONS_PATH = "/lots/1/parking_sessions";
+    private static final String SUMMARY_PATH = "/lots/1/space/summary";
+    private static final Instant ENTRY_TIME = Instant.parse("2026-11-05T10:00:00Z");
+    private static final Instant EXIT_TIME = Instant.parse("2026-11-05T11:35:00Z");
+
     private HttpServer server;
+    private ExecutorService serverExecutor;
+    private HttpClient httpClient;
     private ParkingApiClient client;
     private JsonMapper mapper;
+    private final AtomicReference<ReceivedRequest> receivedRequest = new AtomicReference<>();
+    private final CountDownLatch releaseResponse = new CountDownLatch(1);
 
-    @BeforeEach 
-    void setUp() throws Exception {
-        server = HttpServer.create(
-            new InetSocketAddress("127.0.0.1", 0),
-            0
-        );
+    private record ReceivedRequest(
+        String method, String path, String rawQuery, String contentType, String body
+    ) {}
 
-        HttpClient httpClient = HttpClient.newBuilder()
+    @BeforeEach
+    void setUp() throws IOException {
+        server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        serverExecutor = Executors.newSingleThreadExecutor();
+        server.setExecutor(serverExecutor);
+
+        httpClient = HttpClient.newBuilder()
             .connectTimeout(Duration.ofSeconds(3))
             .build();
 
@@ -56,433 +78,334 @@ public class ParkingApiClientTest {
             .build();
 
         URI baseUri = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
-
         client = new ParkingApiClient(httpClient, mapper, baseUri);
     }
 
-    @AfterEach 
+    @AfterEach
     void tearDown() {
-        if(server != null) {
+        releaseResponse.countDown();
+        if (server != null) {
             server.stop(0);
         }
+        if (serverExecutor != null) {
+            serverExecutor.shutdownNow();
+        }
+        if (httpClient != null) {
+            httpClient.close();
+        }
     }
 
-    private void sendJsonResponse(
-        HttpExchange exchange,
-        int status,
-        String json
-    ) throws IOException{
+    private void captureRequest(HttpExchange exchange) throws IOException {
+        receivedRequest.set(new ReceivedRequest(
+            exchange.getRequestMethod(),
+            exchange.getRequestURI().getRawPath(),
+            exchange.getRequestURI().getRawQuery(),
+            exchange.getRequestHeaders().getFirst("Content-Type"),
+            new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)
+        ));
+    }
 
-        byte[] body = json.getBytes(StandardCharsets.UTF_8);
-
-        exchange.getResponseHeaders().set("Content-Type", "application/json");
+    private void stubResponse(int status, String json) {
+        // Capture the actual request path rather than relying on prefix matching
+        // by HttpServer.createContext(). Assertions stay on the test thread.
+        server.createContext("/", exchange -> {
+            try {
+                captureRequest(exchange);
+                if (status == 201) {
+                    exchange.getResponseHeaders().set("Location", SESSIONS_PATH + "/130");
+                }
+                byte[] body = json.getBytes(StandardCharsets.UTF_8);
+                exchange.getResponseHeaders().set("Content-Type", "application/json");
                 exchange.sendResponseHeaders(status, body.length);
-                try(var output = exchange.getResponseBody()) {
+                try (var output = exchange.getResponseBody()) {
                     output.write(body);
                 }
+            } finally {
+                exchange.close();
+            }
+        });
+        server.start();
     }
 
-    @Test 
-    void getSpaceSummary_returnsExpectedCounts() throws Exception {
-        AtomicReference<String> receivedMethod = new AtomicReference<>();
-
-        String json = """
-            {
-                "total_space_count": 45,
-                "occupied_space_count": 10,
-                "available_space_count": 35
-            }
-        """;
-
-        server.createContext(
-            "/lots/1/space/summary",
-            exchange ->
-            {
-                receivedMethod.set(exchange.getRequestMethod());
-                sendJsonResponse(exchange, 200, json);
-            }
-        );
-
-        server.start();
-        SpaceSummaryResponse response = client.getSpaceSummary(1);
-
-        assertEquals("GET", receivedMethod.get());
-        assertEquals(45, response.totalSpaceCount());
-        assertEquals(10, response.occupiedSpaceCount());
-        assertEquals(35, response.availableSpaceCount());
+    private ReceivedRequest assertRequest(String method, String path, String rawQuery) {
+        ReceivedRequest request = receivedRequest.get();
+        assertNotNull(request, "Expected an HTTP request");
+        assertEquals(method, request.method());
+        assertEquals(path, request.path());
+        assertEquals(rawQuery, request.rawQuery());
+        return request;
     }
 
-    @Test 
-    void getSpaceSummary_throwsException_whenLotNotFound() throws Exception {
-        AtomicReference<String> receivedMethod = new AtomicReference<>();
-
-        String json = """
-        {
-            "error_code": "PARKING_LOT_NOT_FOUND",
-            "msg": "The specified lot does not exist"
-        }
-        """;
-
-        server.createContext(
-            "/lots/999/space/summary",
-            exchange -> 
-            {
-                receivedMethod.set(exchange.getRequestMethod());
-                sendJsonResponse(exchange, 404, json);
-
-            }
-            
+    private void assertPlatePost(String path) {
+        ReceivedRequest request = assertRequest("POST", path, null);
+        assertEquals("application/json", request.contentType());
+        Map<String, String> body = mapper.readValue(
+            request.body(), new TypeReference<Map<String, String>>() {}
         );
+        assertEquals(Map.of("plate_number", PLATE_NUMBER), body);
+    }
 
-        server.start();
-        
-        ParkingApiException exception = assertThrows(
-            ParkingApiException.class,
-            () -> client.getSpaceSummary(999)
-        );
-        
-        assertEquals("GET", receivedMethod.get());
-        assertEquals(404, exception.getStatusCode());
-        assertEquals("PARKING_LOT_NOT_FOUND", exception.getErrorCode());
-       
+    private String encodedPlateQuery() {
+        return "plate_number=" + URLEncoder.encode(PLATE_NUMBER, StandardCharsets.UTF_8);
+    }
+
+    private void assertApiError(
+        ParkingApiException exception, int status, String code, String message
+    ) {
+        assertEquals(status, exception.getStatusCode());
+        assertEquals(code, exception.getErrorCode());
+        assertEquals(message, exception.getMessage());
     }
 
     @Test
-    void enterVehicle_throwsException_whenVehicleAlreadyParked() throws Exception{
-        AtomicReference<String> receivedMethod = new AtomicReference<>();
-        AtomicReference<String> receivedContentType = new AtomicReference<>();
-        AtomicReference<String> receivedRequestBody = new AtomicReference<>();
-        
-        String json = """
-        {
-            "error_code": "VEHICLE_ALREADY_PARKED",
-            "msg": "This vehicle is already parked."
-        }
-        """;
+    void getSpaceSummary_returnsExpectedCounts() throws Exception {
+        stubResponse(200, """
+            {"total_space_count":45,"occupied_space_count":10,"available_space_count":35}
+            """);
 
-        server.createContext(
-            "/lots/1/parking_sessions",
-            exchange -> {
-                receivedMethod.set(exchange.getRequestMethod());
-                receivedContentType.set(exchange.getRequestHeaders().getFirst("Content-Type"));
-                byte[] requestBytes = exchange.getRequestBody().readAllBytes();
-                String requestBody = new String(
-                    requestBytes,
-                    StandardCharsets.UTF_8
-                );
-                receivedRequestBody.set(requestBody);
-                sendJsonResponse(exchange, 409, json);
-            }
-        );
+        SpaceSummaryResponse response = client.getSpaceSummary(1);
 
-        server.start();
+        assertRequest("GET", SUMMARY_PATH, null);
+        assertEquals(new SpaceSummaryResponse(45, 10, 35), response);
+    }
+
+    @Test
+    void getSpaceSummary_throwsException_whenLotNotFound() {
+        stubResponse(404, """
+            {"error_code":"PARKING_LOT_NOT_FOUND","msg":"The specified lot does not exist"}
+            """);
 
         ParkingApiException exception = assertThrows(
-            ParkingApiException.class, 
-            () -> client.enterVehicle(1, new VehicleEntryRequest("123가4567"))
+            ParkingApiException.class, () -> client.getSpaceSummary(999)
         );
 
-        VehicleEntryRequest receivedRequest = mapper.readValue(
-            receivedRequestBody.get(),
-            VehicleEntryRequest.class
-        );
-
-        assertEquals("POST", receivedMethod.get());
-        assertEquals("application/json", receivedContentType.get());
-        assertEquals("123가4567", receivedRequest.plateNumber());
-        assertEquals(409, exception.getStatusCode());
-        assertEquals("VEHICLE_ALREADY_PARKED", exception.getErrorCode());
+        assertRequest("GET", "/lots/999/space/summary", null);
+        assertApiError(exception, 404, "PARKING_LOT_NOT_FOUND", "The specified lot does not exist");
     }
 
-    @Test 
-    void enterVehicle_returnsCreatedSession() throws Exception{
-        AtomicReference<String> receivedMethod = new AtomicReference<>();
-        AtomicReference<String> receivedContentType = new AtomicReference<>();
-        AtomicReference<String> receivedRequestBody = new AtomicReference<>();
+    @Test
+    void enterVehicle_returnsCreatedSession() throws Exception {
+        stubResponse(201, """
+            {"lot_id":1,"session_id":130,"floor_number":2,"space_number":3}
+            """);
 
-        String json = """
-            {
-                "lot_id": 1,
-                "session_id": 130
-            }
-        """;
+        VehicleEntryResponse response = client.enterVehicle(1, new VehicleEntryRequest(PLATE_NUMBER));
 
-        server.createContext(
-            "/lots/1/parking_sessions",
-            exchange ->
-            {
-                receivedMethod.set(exchange.getRequestMethod());
-                receivedContentType.set(exchange.getRequestHeaders().getFirst("Content-Type"));
-                byte[] requestBytes = exchange.getRequestBody().readAllBytes();
-
-                String requestBody = new String(
-                    requestBytes,
-                    StandardCharsets.UTF_8
-                );
-                receivedRequestBody.set(requestBody);
-                exchange.getResponseHeaders().set(
-                    "Location",
-                    "/lots/1/parking_sessions/130"
-                );
-
-                sendJsonResponse(exchange, 201, json);
-            }
-        );
-        server.start();
-
-        VehicleEntryResponse response = 
-            client.enterVehicle(1, new VehicleEntryRequest("123가4567"));
-        
-        VehicleEntryRequest receivedRequest = mapper.readValue(
-            receivedRequestBody.get(), 
-            VehicleEntryRequest.class
-        );
-
-        assertEquals("POST", receivedMethod.get());
-        assertEquals("application/json", receivedContentType.get());
-        assertEquals("123가4567", receivedRequest.plateNumber());
-        assertEquals(1, response.lotId());
-        assertEquals(130, response.sessionId());
+        assertPlatePost(SESSIONS_PATH);
+        assertEquals(new VehicleEntryResponse(1, 130L, 2, 3), response);
     }
 
-    @Test 
+    @Test
+    void enterVehicle_throwsException_whenVehicleAlreadyParked() {
+        stubResponse(409, """
+            {"error_code":"VEHICLE_ALREADY_PARKED","msg":"This vehicle is already parked."}
+            """);
+
+        ParkingApiException exception = assertThrows(
+            ParkingApiException.class,
+            () -> client.enterVehicle(1, new VehicleEntryRequest(PLATE_NUMBER))
+        );
+
+        assertPlatePost(SESSIONS_PATH);
+        assertApiError(exception, 409, "VEHICLE_ALREADY_PARKED", "This vehicle is already parked.");
+    }
+
+    @Test
+    void exitVehicle_returnsDurationAndFee() throws Exception {
+        stubResponse(200, """
+            {"parking_duration_min":95,"parking_fee_krw":7000}
+            """);
+
+        VehicleExitResponse response = client.exitVehicle(1, new VehicleExitRequest(PLATE_NUMBER));
+
+        assertPlatePost(SESSIONS_PATH + "/exit");
+        assertEquals(new VehicleExitResponse(95L, 7000L), response);
+    }
+
+    @Test
+    void exitVehicle_throwsException_whenSessionAlreadyClosed() {
+        stubResponse(409, """
+            {"error_code":"PARKING_SESSION_ALREADY_EXITED","msg":"Parking session already exited."}
+            """);
+
+        ParkingApiException exception = assertThrows(
+            ParkingApiException.class,
+            () -> client.exitVehicle(1, new VehicleExitRequest(PLATE_NUMBER))
+        );
+
+        assertPlatePost(SESSIONS_PATH + "/exit");
+        assertApiError(exception, 409, "PARKING_SESSION_ALREADY_EXITED", "Parking session already exited.");
+    }
+
+    @Test
+    void getParkingSession_returnsActiveSession() throws Exception {
+        stubResponse(200, """
+            {
+                "session_id":130,"plate_number":"123가4567",
+                "entry_time":"2026-11-05T10:00:00Z","exit_time":null,
+                "parking_fee_krw":null,"floor_number":2,"space_number":3
+            }
+            """);
+
+        ParkingSessionResponse response = client.getParkingSession(1, 130L);
+
+        assertRequest("GET", SESSIONS_PATH + "/130", null);
+        assertEquals(new ParkingSessionResponse(130L, PLATE_NUMBER, ENTRY_TIME, null, null, 2, 3), response);
+    }
+
+    @Test
+    void getParkingSession_returnsClosedSession() throws Exception {
+        stubResponse(200, """
+            {
+                "session_id":130,"plate_number":"123가4567",
+                "entry_time":"2026-11-05T10:00:00Z","exit_time":"2026-11-05T11:35:00Z",
+                "parking_fee_krw":7000,"floor_number":2,"space_number":3
+            }
+            """);
+
+        ParkingSessionResponse response = client.getParkingSession(1, 130L);
+
+        assertRequest("GET", SESSIONS_PATH + "/130", null);
+        assertEquals(new ParkingSessionResponse(130L, PLATE_NUMBER, ENTRY_TIME, EXIT_TIME, 7000L, 2, 3), response);
+    }
+
+    @Test
     void getParkingHistory_returnsMultipleSessions() throws Exception {
-        AtomicReference<String> receivedMethod = new AtomicReference<>();
-        AtomicReference<String> receivedQueryParam = new AtomicReference<>();
-
-        String json = """
+        stubResponse(200, """
             [
                 {
-                    "session_id": 130,
-                    "plate_number": "123가4567",
-                    "entry_time": "2026-11-05T10:00:00Z",
-                    "exit_time": "2026-11-05T11:35:00Z",
-                    "parking_fee_krw": 7000
+                    "session_id":130,"plate_number":"123가4567",
+                    "entry_time":"2026-11-05T10:00:00Z","exit_time":"2026-11-05T11:35:00Z",
+                    "parking_fee_krw":7000,"floor_number":2,"space_number":3
                 },
                 {
-                    "session_id": 145,
-                    "plate_number": "123가4567",
-                    "entry_time": "2026-11-06T14:00:00Z",
-                    "exit_time": null,
-                    "parking_fee_krw": null
+                    "session_id":145,"plate_number":"123가4567",
+                    "entry_time":"2026-11-06T14:00:00Z","exit_time":null,
+                    "parking_fee_krw":null,"floor_number":1,"space_number":4
                 }
             ]
-        """;
+            """);
 
-        server.createContext(
-            "/lots/1/parking_sessions",
-            exchange ->
-            {
-                receivedMethod.set(exchange.getRequestMethod());
-                receivedQueryParam.set(exchange.getRequestURI().getRawQuery());
-                sendJsonResponse(exchange, 200, json);
-            }
-        );
+        List<ParkingSessionResponse> response = client.getParkingHistory(1, PLATE_NUMBER);
 
-        server.start();
-
-        List<ParkingSessionResponse> response = client.getParkingHistory(
-            1,
-            "123가4567"
-        );
-
-        String expectedQuery = "plate_number=" + 
-            URLEncoder.encode("123가4567", StandardCharsets.UTF_8);
-
-        assertEquals("GET", receivedMethod.get());
-        assertEquals(expectedQuery, receivedQueryParam.get());
-        assertEquals(2, response.size());
-
-        ParkingSessionResponse r1 = response.get(0);
-        ParkingSessionResponse r2 = response.get(1);
-
-        assertEquals(130, r1.sessionId());
-        assertEquals("123가4567", r1.plateNumber());
-        assertEquals(Instant.parse("2026-11-05T10:00:00Z"), r1.entryTime());
-        assertEquals(Instant.parse("2026-11-05T11:35:00Z"), r1.exitTime());
-        assertEquals(7000, r1.parkingFeeKrw());
-
-        assertEquals(145, r2.sessionId());
-        assertEquals("123가4567", r2.plateNumber());
-        assertEquals(Instant.parse("2026-11-06T14:00:00Z"), r2.entryTime());
-        assertNull(r2.exitTime());
-        assertNull(r2.parkingFeeKrw());
+        assertRequest("GET", SESSIONS_PATH, encodedPlateQuery());
+        assertEquals(List.of(
+            new ParkingSessionResponse(130L, PLATE_NUMBER, ENTRY_TIME, EXIT_TIME, 7000L, 2, 3),
+            new ParkingSessionResponse(145L, PLATE_NUMBER,
+                Instant.parse("2026-11-06T14:00:00Z"), null, null, 1, 4)
+        ), response);
     }
 
-    @Test 
+    @Test
     void getParkingHistory_returnsEmptyList_whenNoHistory() throws Exception {
-        AtomicReference<String> receivedMethod = new AtomicReference<>();
-        AtomicReference<String> receivedQueryParam = new AtomicReference<>();
+        stubResponse(200, "[]");
 
-        String json = "[]";
+        List<ParkingSessionResponse> response = client.getParkingHistory(1, PLATE_NUMBER);
 
-        server.createContext(
-            "/lots/1/parking_sessions",
-            exchange -> 
-            {
-                receivedMethod.set(exchange.getRequestMethod());
-                receivedQueryParam.set(exchange.getRequestURI().getRawQuery());
-                sendJsonResponse(exchange, 200, json);
-            }
-        );
-
-        server.start();
-
-        List<ParkingSessionResponse> response = client.getParkingHistory(
-            1, 
-            "123가4567"    
-        );
-
-        String expectedQuery = "plate_number=" + 
-            URLEncoder.encode("123가4567", StandardCharsets.UTF_8);
-
-        assertEquals("GET", receivedMethod.get());
-        assertEquals(expectedQuery, receivedQueryParam.get());
-        assertNotNull(response);
-        assertTrue(response.isEmpty());
-
+        assertRequest("GET", SESSIONS_PATH, encodedPlateQuery());
+        assertEquals(List.of(), response);
     }
 
-    @Test 
-    void exitVehicle_returnsDurationAndFee() throws Exception{
-        AtomicReference<String> receivedMethod = new AtomicReference<>();
-        AtomicReference<String> receivedRequestBody = new AtomicReference<>();
-        AtomicReference<String> receivedContentType = new AtomicReference<>();
+    @Test
+    void getFloorSummaries_returnsExpectedSummaries() throws Exception {
+        stubResponse(200, """
+            [
+                {"floor_number":1,"space_summary":{
+                    "total_space_count":15,"occupied_space_count":15,"available_space_count":0}},
+                {"floor_number":2,"space_summary":{
+                    "total_space_count":10,"occupied_space_count":3,"available_space_count":7}}
+            ]
+            """);
 
-        String json = """
-            {
-                "parking_duration_min": 95,
-                "parking_fee_krw": 7000
-            }
-        """;
+        List<FloorSummaryResponse> response = client.getFloorSummaries(1);
 
-        server.createContext(
-            "/lots/1/parking_sessions/exit",
-            exchange -> 
-            {   
-                receivedMethod.set(exchange.getRequestMethod());
-                receivedContentType.set(exchange.getRequestHeaders().getFirst("Content-Type"));
-                byte[] requestBytes = exchange.getRequestBody().readAllBytes();
-
-                String requestBody = new String(
-                    requestBytes,
-                    StandardCharsets.UTF_8
-                );
-
-                receivedRequestBody.set(requestBody);
-                sendJsonResponse(exchange, 200, json);
-            }
-        );
-
-        server.start();
-
-        VehicleExitResponse response = client.exitVehicle(1, new VehicleExitRequest("123가4567"));
-
-        VehicleExitRequest receivedRequest = mapper.readValue(
-            receivedRequestBody.get(), 
-            VehicleExitRequest.class
-        );
-
-        assertEquals("POST", receivedMethod.get());
-        assertEquals("application/json", receivedContentType.get());
-        assertEquals("123가4567", receivedRequest.plateNumber());
-        assertEquals(95, response.parkingDurationMin());
-        assertEquals(7000, response.parkingFeeKrw());
+        assertRequest("GET", "/lots/1/floors", null);
+        assertEquals(List.of(
+            new FloorSummaryResponse(1, new SpaceSummaryResponse(15, 15, 0)),
+            new FloorSummaryResponse(2, new SpaceSummaryResponse(10, 3, 7))
+        ), response);
     }
 
-    @Test 
-    void getParkingSession_returnsActiveSession() throws Exception{
-        AtomicReference<String> receivedMethod = new AtomicReference<>();
+    @Test
+    void getFloorSpaces_returnsExpectedSpaces() throws Exception {
+        stubResponse(200, """
+            [
+                {"space_id":16,"floor_number":2,"space_number":1,"current_state":"OCCUPIED"},
+                {"space_id":17,"floor_number":2,"space_number":2,"current_state":"AVAILABLE"}
+            ]
+            """);
 
-        String json = """
-            {
-                "session_id": 130,
-                "plate_number": "123가4567",
-                "entry_time": "2026-11-05T10:00:00Z",
-                "exit_time": null,
-                "parking_fee_krw": null
-            }
-        """;
+        List<ParkingSpaceResponse> response = client.getFloorSpaces(1, 2);
 
-        server.createContext(
-            "/lots/1/parking_sessions/130",
-            exchange ->
-            {
-                receivedMethod.set(exchange.getRequestMethod());
-                sendJsonResponse(exchange, 200, json);
-            }
-        );
-
-        server.start();
-
-        ParkingSessionResponse response = client.getParkingSession(1, 130);
-
-        assertEquals("GET", receivedMethod.get());
-        assertEquals(130, response.sessionId());
-        assertEquals("123가4567", response.plateNumber());
-        assertEquals(Instant.parse("2026-11-05T10:00:00Z"), response.entryTime());
-        assertNull(response.exitTime());
-        assertNull(response.parkingFeeKrw());
+        assertRequest("GET", "/lots/1/floors/2/spaces", null);
+        assertEquals(List.of(
+            new ParkingSpaceResponse(16, 2, 1, ParkingSpaceState.OCCUPIED),
+            new ParkingSpaceResponse(17, 2, 2, ParkingSpaceState.AVAILABLE)
+        ), response);
     }
 
-    @Test 
-    void getParkingSession_returnsClosedSession() throws Exception{
-        AtomicReference<String> receivedMethod = new AtomicReference<>();
+    @Test
+    void getFloorSpaces_returnsEmptyList_whenFloorHasNoSpaces() throws Exception {
+        stubResponse(200, "[]");
 
-        String json = """
-            {
-                "session_id": 130,
-                "plate_number": "123가4567",
-                "entry_time": "2026-11-05T10:00:00Z",
-                "exit_time": "2026-11-05T11:35:00Z",
-                "parking_fee_krw": 7000
-            }
-        """;
+        List<ParkingSpaceResponse> response = client.getFloorSpaces(1, 2);
 
-        server.createContext(
-            "/lots/1/parking_sessions/130",
-            exchange -> 
-            {
-                receivedMethod.set(exchange.getRequestMethod());
-                sendJsonResponse(exchange, 200, json);
-            }
-        );
-
-        server.start();
-
-        ParkingSessionResponse response = client.getParkingSession(1, 130);
-
-        assertEquals("GET", receivedMethod.get());
-        assertEquals(130, response.sessionId());
-        assertEquals("123가4567", response.plateNumber());
-        assertEquals(Instant.parse("2026-11-05T10:00:00Z"), response.entryTime());
-        assertEquals(Instant.parse("2026-11-05T11:35:00Z"), response.exitTime());
-        assertEquals(7000, response.parkingFeeKrw());
+        assertRequest("GET", "/lots/1/floors/2/spaces", null);
+        assertEquals(List.of(), response);
     }
 
-    @Test 
-    void getSpaceSummary_throwsException_whenRequestTimesOut() throws Exception{
-        server.createContext(
-            "/lots/1/space/summary",
-            exchange -> 
-            {
-                try {
-                    Thread.sleep(7000);
-                }catch(InterruptedException e) {
-                    Thread.currentThread().interrupt();
+    @Test
+    void getFloorSpaces_throwsException_whenFloorNotFound() {
+        stubResponse(404, """
+            {"error_code":"PARKING_FLOOR_NOT_FOUND","msg":"Parking floor is not found."}
+            """);
 
-                }finally{
-                    exchange.close();
-                }
-            }
+        ParkingApiException exception = assertThrows(
+            ParkingApiException.class, () -> client.getFloorSpaces(1, 999)
         );
 
+        assertRequest("GET", "/lots/1/floors/999/spaces", null);
+        assertApiError(exception, 404, "PARKING_FLOOR_NOT_FOUND", "Parking floor is not found.");
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "<html>Bad gateway</html>",
+        "",
+        "null",
+        "{}",
+        "{\"error_code\":\" \" ,\"msg\":\"Bad gateway\"}",
+        "{\"error_code\":\"BAD_GATEWAY\",\"msg\":\" \"}"
+    })
+    void errorResponse_usesFallback_whenBodyIsInvalid(String body) {
+        stubResponse(502, body);
+
+        ParkingApiException exception = assertThrows(
+            ParkingApiException.class, () -> client.getSpaceSummary(1)
+        );
+
+        assertRequest("GET", SUMMARY_PATH, null);
+        assertApiError(exception, 502, "UNEXPECTED_HTTP_RESPONSE", "Unexpected http response: 502");
+    }
+
+    @Test
+    void getSpaceSummary_throwsException_whenRequestTimesOut() {
+        // Do not send response headers until the request has timed out.
+        // A latch allows teardown to release the handler without a fixed sleep.
+        server.createContext("/", exchange -> {
+            try {
+                captureRequest(exchange);
+                releaseResponse.await(15, TimeUnit.SECONDS);
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+            } finally {
+                exchange.close();
+            }
+        });
         server.start();
 
-        assertThrows(
-            HttpTimeoutException.class,
-            () -> client.getSpaceSummary(1)
-        );
+        assertThrows(HttpTimeoutException.class, () -> client.getSpaceSummary(1));
+
+        assertRequest("GET", SUMMARY_PATH, null);
     }
-    
 }

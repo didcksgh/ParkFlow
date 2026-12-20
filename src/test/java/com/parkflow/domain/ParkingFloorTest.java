@@ -1,6 +1,7 @@
 package com.parkflow.domain;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -39,7 +40,7 @@ class ParkingFloorTest {
 
     @ParameterizedTest
     @ValueSource(ints = {-1, 0})
-    void parkingFloorConstructor_whenFllorNumberInvalid(int floorNumber) {
+    void parkingFloorConstructor_whenFloorNumberInvalid(int floorNumber) {
         assertThrows(
             IllegalArgumentException.class, 
             () -> new ParkingFloor(floorNumber, new ArrayList<>())
@@ -191,7 +192,7 @@ class ParkingFloorTest {
     }
 
     @Test
-    void getSpaces_whenListIsChanged_InsideTreeMapShouldNotBeChanged() {
+    void getSpaces_whenListIsChanged_floorRemainsUnChanged() {
         List<ParkingSpace> list = new ArrayList<>();
 
         for(int i = 0; i < 3; i++) {
@@ -239,5 +240,117 @@ class ParkingFloorTest {
         List<ParkingSpace> spaces = floor.getSpaces();
 
        assertSame(list.getFirst(), spaces.getFirst());
+    }
+
+    @Test
+    void getSpaceSnapshots_returnsCorrectValuesInAscendingOrder() {
+        List<ParkingSpace> list = new ArrayList<>();
+
+        list.add(new ParkingSpace(1, 1, 3));
+        list.add(new ParkingSpace(2, 1, 2));
+        list.add(new ParkingSpace(3, 1, 5));
+
+        list.get(1).allocate();
+        ParkingFloor floor = new ParkingFloor(1, list);
+
+        List<ParkingSpaceSnapshot> snapshots = floor.getSpaceSnapshots();
+
+        assertEquals(3, snapshots.size());
+
+        assertEquals(2, snapshots.get(0).spaceId());
+        assertEquals(1, snapshots.get(0).floorNumber());
+        assertEquals(2, snapshots.get(0).spaceNumber());
+        assertEquals(ParkingSpaceState.OCCUPIED, snapshots.get(0).currentState());
+
+        assertEquals(1, snapshots.get(1).spaceId());
+        assertEquals(1, snapshots.get(1).floorNumber());
+        assertEquals(3, snapshots.get(1).spaceNumber());
+        assertEquals(ParkingSpaceState.AVAILABLE, snapshots.get(1).currentState());
+
+        assertEquals(3, snapshots.get(2).spaceId());
+        assertEquals(1, snapshots.get(2).floorNumber());
+        assertEquals(5, snapshots.get(2).spaceNumber());
+        assertEquals(ParkingSpaceState.AVAILABLE, snapshots.get(2).currentState());
+    }
+
+    @Test
+    void getSpaceSnapshots_preserveStateAfterOriginalChanges() {
+        List<ParkingSpace> list = new ArrayList<>();
+
+        for(int i = 0; i < 3; i++) {
+            list.add(new ParkingSpace(i + 1, 1, i + 1));
+        }
+
+        ParkingFloor floor = new ParkingFloor(1, list);
+
+        List<ParkingSpaceSnapshot> beforeSnapshots = floor.getSpaceSnapshots();
+        
+        list.get(0).allocate();
+
+        List<ParkingSpaceSnapshot> afterSnapshots = floor.getSpaceSnapshots();
+
+        assertEquals(3, beforeSnapshots.size());
+        assertEquals(3, afterSnapshots.size());
+
+        assertEquals(
+            new ParkingSpaceSnapshot(1, 1, 1, ParkingSpaceState.AVAILABLE),
+            beforeSnapshots.get(0)
+        );
+
+        assertEquals(
+            new ParkingSpaceSnapshot(2, 1, 2, ParkingSpaceState.AVAILABLE),
+            beforeSnapshots.get(1)
+        );
+
+        assertEquals(
+            new ParkingSpaceSnapshot(3, 1, 3, ParkingSpaceState.AVAILABLE),
+            beforeSnapshots.get(2)
+        );
+
+        assertEquals(
+            new ParkingSpaceSnapshot(1, 1, 1, ParkingSpaceState.OCCUPIED),
+            afterSnapshots.get(0)
+        );
+
+        assertEquals(
+            new ParkingSpaceSnapshot(2, 1, 2, ParkingSpaceState.AVAILABLE),
+            afterSnapshots.get(1)
+        );
+
+        assertEquals(
+            new ParkingSpaceSnapshot(3, 1, 3, ParkingSpaceState.AVAILABLE),
+            afterSnapshots.get(2)
+        );
+    }
+
+    @Test
+    void getSpaceSnapshots_whenReturnedListModified_throwsException(){
+        List<ParkingSpace> list = new ArrayList<>();
+
+        for(int i = 0; i < 3; i++) {
+            list.add(new ParkingSpace(i + 1, 1, i + 1));
+        }
+
+        ParkingFloor floor = new ParkingFloor(1, list);
+
+        List<ParkingSpaceSnapshot> snapshots = floor.getSpaceSnapshots();
+
+        assertThrows(
+            UnsupportedOperationException.class, 
+            () -> snapshots.remove(0)
+        );
+
+        assertEquals(3, snapshots.size());
+        assertEquals(3, floor.getSpaceSummary().totalSpaceCount());
+    }
+
+    @Test
+    void getSpaceSnapshots_whenFloorIsEmpty_returnsEmptyList() {
+        ParkingFloor floor = new ParkingFloor(1, new ArrayList<>());
+
+        List<ParkingSpaceSnapshot> snapshots = floor.getSpaceSnapshots();
+
+        assertNotNull(snapshots);
+        assertEquals(List.of(), snapshots);
     }
 }

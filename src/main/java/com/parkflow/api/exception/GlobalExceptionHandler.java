@@ -1,5 +1,8 @@
 package com.parkflow.api.exception;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -14,13 +17,15 @@ import com.parkflow.exception.ParkingFailure;
 
 @RestControllerAdvice 
 public class GlobalExceptionHandler {
+    private static final Logger log = 
+        LoggerFactory.getLogger(GlobalExceptionHandler.class);
 
     @ExceptionHandler(ParkingException.class)
     public ResponseEntity<ErrorResponse> handleParkingException(ParkingException exception) {
         ParkingFailure failure = exception.getFailure();
 
         HttpStatus status = switch(failure) {
-            case LOT_NOT_FOUND, SESSION_NOT_FOUND
+            case LOT_NOT_FOUND, SESSION_NOT_FOUND, FLOOR_NOT_FOUND
                 -> HttpStatus.NOT_FOUND;
             
             case VEHICLE_ALREADY_PARKED, LOT_FULL, SESSION_ALREADY_CLOSED
@@ -33,6 +38,7 @@ public class GlobalExceptionHandler {
             case VEHICLE_ALREADY_PARKED -> "VEHICLE_ALREADY_PARKED";
             case LOT_FULL -> "PARKING_LOT_FULL";
             case SESSION_ALREADY_CLOSED -> "PARKING_SESSION_ALREADY_EXITED";
+            case FLOOR_NOT_FOUND -> "PARKING_FLOOR_NOT_FOUND";
 
         };
 
@@ -76,6 +82,22 @@ public class GlobalExceptionHandler {
             new ErrorResponse(
                 "PLATE_NUMBER_INVALID",
                 "Invalid plate number"
+            )
+        );
+    }
+
+    @ExceptionHandler(IllegalStateException.class)
+    public ResponseEntity<ErrorResponse> handleIllegalStateException(
+        IllegalStateException exception
+    ) {
+        log.error(
+            "Unexpected internal state error",
+            exception
+        );
+        return ResponseEntity.internalServerError().body(
+            new ErrorResponse(
+                "INTERNAL_SERVER_ERROR",
+                "An unexpected internal server error occurred"
             )
         );
     }

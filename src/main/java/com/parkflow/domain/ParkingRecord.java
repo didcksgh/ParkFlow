@@ -4,12 +4,17 @@ import java.time.Instant;
 
 public class ParkingRecord {
     private final long sessionId;
-    private final String plateNumber;
+    private String plateNumber;
     private final Instant enter;
     private Instant out;
     private Long parkingFeeKrw;
+    private ParkingSpace parkingSpace;
 
-    public ParkingRecord(long sessionId, String plateNumber, Clock enter) {
+    public ParkingRecord(long sessionId,
+        String plateNumber, 
+        Clock entryClock,
+        ParkingSpace parkingSpace
+    ) {
         if(sessionId <= 0) {
             throw new IllegalArgumentException("Error: Invalid session id: " + sessionId);
         }
@@ -18,9 +23,18 @@ public class ParkingRecord {
             throw new IllegalArgumentException("Error: Invalid plate number: " + plateNumber);
         }
 
+        if(entryClock == null) {
+            throw new IllegalArgumentException("Error: Entry clock can't be null.");
+        }
+
+        if(parkingSpace == null) {
+            throw new IllegalArgumentException("Error: Parking space can't be null.");
+        }
+
         this.sessionId = sessionId;
         this.plateNumber = plateNumber;
-        this.enter = Instant.now(enter);
+        this.enter = Instant.now(entryClock);
+        this.parkingSpace = parkingSpace;
     }
 
     public long getSessionId() {
@@ -43,7 +57,7 @@ public class ParkingRecord {
         return parkingFeeKrw;
     }
 
-    public void completeExit(Instant exitTime, long parkingFeeKrw) {
+    void completeExit(Instant exitTime, long parkingFeeKrw) {
         if(this.out != null) {
             throw new IllegalStateException("Error: The vehicle has already exited");
         }
@@ -55,7 +69,7 @@ public class ParkingRecord {
         }
 
         if(exitTime.isBefore(enter)) {
-            throw new IllegalArgumentException("Error: exit time cannot be eariler than entry time");
+            throw new IllegalArgumentException("Error: exit time cannot be earlier than entry time");
         }
 
         if(parkingFeeKrw < 0) {
@@ -65,6 +79,9 @@ public class ParkingRecord {
 
         this.out = exitTime;
         this.parkingFeeKrw = parkingFeeKrw;
+    }
 
+    ParkingSpace getParkingSpace() {
+        return parkingSpace;
     }
 }

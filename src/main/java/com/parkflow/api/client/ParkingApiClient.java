@@ -11,7 +11,9 @@ import java.time.Duration;
 import java.util.List;
 
 import com.parkflow.api.dto.ErrorResponse;
+import com.parkflow.api.dto.FloorSummaryResponse;
 import com.parkflow.api.dto.ParkingSessionResponse;
+import com.parkflow.api.dto.ParkingSpaceResponse;
 import com.parkflow.api.dto.SpaceSummaryResponse;
 import com.parkflow.api.dto.VehicleEntryRequest;
 import com.parkflow.api.dto.VehicleEntryResponse;
@@ -21,6 +23,7 @@ import com.parkflow.api.exception.ParkingApiException;
 
 import tools.jackson.core.type.TypeReference;
 import tools.jackson.databind.json.JsonMapper;
+import tools.jackson.core.JacksonException;
 
 public class ParkingApiClient {
     private final HttpClient httpClient;
@@ -36,25 +39,28 @@ public class ParkingApiClient {
 
     private ParkingApiException buildApiException(HttpResponse<String> response) {
         int status = response.statusCode();
+        try{
+            //Deserialization
+            ErrorResponse err = jsonMapper.readValue(response.body(), ErrorResponse.class);
+            if(err != null
+            && err.errorCode() != null && !err.errorCode().isBlank() 
+            && err.msg() != null && !err.msg().isBlank()) {
+                return new ParkingApiException(
+                    status,
+                    err.errorCode(),
+                    err.msg()
+                );
+            }
 
-        if(status == 400 || status == 404 || status == 409) {
-            ErrorResponse err = jsonMapper.readValue(
-                response.body(), 
-                ErrorResponse.class
-            );
-
-            return new ParkingApiException(
-                status,
-                err.errorCode(),
-                err.msg()
-            );
+        }catch(JacksonException exception) {
+            // Fall through to the fallback response
+        
         }
         return new ParkingApiException(
             status,
             "UNEXPECTED_HTTP_RESPONSE",
             "Unexpected http response: " + status
-        );
-
+        );     
     }
 
     public SpaceSummaryResponse getSpaceSummary(int lotId) 
@@ -198,4 +204,55 @@ public class ParkingApiClient {
         throw buildApiException(response);
     }
     
+    public List<FloorSummaryResponse> getFloorSummaries(int lotId) 
+        throws ParkingApiException, IOException, InterruptedException{
+        
+        HttpRequest request = HttpRequest.newBuilder()
+            .uri(baseUri.resolve("/lots/" + lotId + "/floors"))
+            .timeout(REQUEST_TIMEOUT)
+            .GET()
+            .build();
+
+        HttpResponse<String> response = httpClient.send(
+            request, 
+            HttpResponse.BodyHandlers.ofString()
+        );
+
+        int status = response.statusCode();
+
+        if(status == 200) {
+            return jsonMapper.readValue(
+                response.body(), 
+                new TypeReference<List<FloorSummaryResponse>>() {}
+            );
+        }
+        
+        throw buildApiException(response);
+    }
+
+    public List<ParkingSpaceResponse> getFloorSpaces(int lotId, int floorNumber) 
+        throws ParkingApiException, IOException, InterruptedException{
+        
+        HttpRequest request = HttpRequest.newBuilder()
+            .uri(baseUri.resolve("/lots/" + lotId + "/floors/" + floorNumber + "/spaces"))
+            .timeout(REQUEST_TIMEOUT)
+            .GET()
+            .build();
+
+        HttpResponse<String> response = httpClient.send(
+            request, 
+            HttpResponse.BodyHandlers.ofString()
+        );
+
+        int status = response.statusCode();
+
+        if(status == 200) {
+            return jsonMapper.readValue(
+                response.body(), 
+                new TypeReference<List<ParkingSpaceResponse>>() {}
+            );
+        }
+            
+        throw buildApiException(response);
+    }
 }

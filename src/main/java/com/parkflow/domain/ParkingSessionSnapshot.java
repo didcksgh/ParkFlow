@@ -2,10 +2,25 @@ package com.parkflow.domain;
 
 import java.time.Instant;
 
-//To avoid calling parking record when the record is called only for read
-//can avoid to modify the record
-public record ParkingSessionSnapshot(long sessionId,
+/**
+ * Immutable read-only representation of a parking session.
+ * Pregvents callers from directly accessing and modifying
+ * 
+ * ParkingSessionSnapshot
+ * @param sessionId
+ * @param plateNumber
+ * @param entryTime
+ * @param exitTime
+ * @param parkingFeeKrw
+ * @param floorNumber
+ * @param spaceNumber
+ */
+public record ParkingSessionSnapshot(
+    long sessionId,
     String plateNumber,
     Instant entryTime,
     Instant exitTime,
-    Long parkingFeeKrw) {}
+    Long parkingFeeKrw,
+    int floorNumber,
+    int spaceNumber
+) {}

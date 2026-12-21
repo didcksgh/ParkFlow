@@ -1,6 +1,7 @@
 package com.parkflow.domain;
 import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
 
 public class ParkingRecord {
     private final long sessionId;
@@ -83,5 +84,35 @@ public class ParkingRecord {
 
     ParkingSpace getParkingSpace() {
         return parkingSpace;
+    }
+
+    //static factory method only for persistence layer usage
+    public static ParkingRecord restore(
+        long sessionId,
+        String plateNumber,
+        Instant entryTime,
+        Instant exitTime,
+        Long parkingFeeKrw,
+        ParkingSpace space
+    ) {
+        if(entryTime == null) {
+            throw new IllegalArgumentException("Entry time cannot be null.");
+
+        }
+        if((exitTime == null) != (parkingFeeKrw == null)) {
+            throw new IllegalArgumentException("Invalid complete session.");
+        }
+       
+        ParkingRecord record = new ParkingRecord(
+            sessionId, 
+            plateNumber, 
+            Clock.fixed(entryTime, ZoneOffset.UTC), 
+            space
+        );
+
+        if(exitTime != null) {
+            record.completeExit(exitTime, parkingFeeKrw);
+        }
+        return record;
     }
 }

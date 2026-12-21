@@ -17,14 +17,14 @@ class ParkingSpaceMapperTest {
     void toDomain_whenNotOccupied_returnsAvailableSpace() {
         ParkingLotEntity lot = new ParkingLotEntity(1);
         ParkingFloorEntity floor = new ParkingFloorEntity(lot, 2);
-        ParkingSpaceEntity entity = new ParkingSpaceEntity(floor, 1, 3);
+        ParkingSpaceEntity entity = new ParkingSpaceEntity(floor, 23, 3);
         
         ParkingSpace space = ParkingSpaceMapper.toDomain(
             entity, 
             false
         );
 
-        assertEquals(1, space.getSpaceId());
+        assertEquals(23, space.getSpaceId());
         assertEquals(2, space.getFloorNumber());
         assertEquals(3, space.getSpaceNumber());
         assertTrue(space.isAvailable());    
@@ -34,14 +34,14 @@ class ParkingSpaceMapperTest {
     void toDomain_whenOccupied_returnsOccupiedSpace() {
         ParkingLotEntity lot = new ParkingLotEntity(1);
         ParkingFloorEntity floor = new ParkingFloorEntity(lot, 2);
-        ParkingSpaceEntity entity = new ParkingSpaceEntity(floor, 1, 3);
+        ParkingSpaceEntity entity = new ParkingSpaceEntity(floor, 23, 3);
 
         ParkingSpace space = ParkingSpaceMapper.toDomain(
             entity, 
             true
         );
 
-        assertEquals(1, space.getSpaceId());
+        assertEquals(23, space.getSpaceId());
         assertEquals(2, space.getFloorNumber());
         assertEquals(3, space.getSpaceNumber());
         assertFalse(space.isAvailable());    

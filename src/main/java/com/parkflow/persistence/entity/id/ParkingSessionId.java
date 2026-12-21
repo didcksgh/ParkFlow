@@ -11,13 +11,13 @@ public class ParkingSessionId implements Serializable{
     @Column(name = "lot_id")
     private int lotId;
     @Column (name = "session_id")
-    private int sessionId;
+    private long sessionId;
     //serial version
     private static final long serialVersionUID = 1L;
 
     protected ParkingSessionId() {}
 
-    public ParkingSessionId(int lotId, int sessionId) {
+    public ParkingSessionId(int lotId, long sessionId) {
         this.lotId = lotId;
         this.sessionId = sessionId;
     }
@@ -26,7 +26,7 @@ public class ParkingSessionId implements Serializable{
         return lotId;
     }
 
-    public int getSessionId() {
+    public long getSessionId() {
         return sessionId;
     }
 

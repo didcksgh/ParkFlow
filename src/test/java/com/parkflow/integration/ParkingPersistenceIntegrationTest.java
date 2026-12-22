@@ -72,12 +72,16 @@ import jakarta.persistence.PersistenceContext;
 
 /** MySQL-backed regression tests. Never uses or resets the development database. */
 @Testcontainers
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.MOCK)
+@SpringBootTest(
+    webEnvironment = SpringBootTest.WebEnvironment.MOCK,
+    properties = "parkflow.admin.key=test-admin-key"
+)
 @AutoConfigureMockMvc
 @Import(ParkingPersistenceIntegrationTest.FixedClockConfig.class)
 @Execution(ExecutionMode.SAME_THREAD)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class ParkingPersistenceIntegrationTest {
+    private static final String ADMIN_AUTH = "Bearer test-admin-key";
     private static final int LOT_ID = 1;
     private static final String PLATE_A = "123가4567";
     private static final String PLATE_B = "123나4567";
@@ -600,7 +604,8 @@ class ParkingPersistenceIntegrationTest {
                      "--spring.datasource.username=" + mysql.getUsername(),
                      "--spring.datasource.password=" + mysql.getPassword(),
                      "--spring.jpa.hibernate.ddl-auto=validate",
-                     "--spring.flyway.enabled=true")) {
+                     "--spring.flyway.enabled=true",
+                     "--parkflow.admin.key=test-admin-key")) {
             JdbcTemplate freshJdbc = fresh.getBean(JdbcTemplate.class);
             assertTestDatabase(freshJdbc);
             ParkingService freshService = fresh.getBean(ParkingService.class);
@@ -632,13 +637,17 @@ class ParkingPersistenceIntegrationTest {
             .andExpect(jsonPath("$.total_space_count").value(45))
             .andExpect(jsonPath("$.occupied_space_count").value(0))
             .andExpect(jsonPath("$.available_space_count").value(45));
-        mockMvc.perform(get("/lots/1/floors"))
+        mockMvc.perform(get("/lots/1/floors")
+                .header("Authorization", ADMIN_AUTH))
             .andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control", "no-store"))
             .andExpect(jsonPath("$.length()").value(3))
             .andExpect(jsonPath("$[0].space_summary.total_space_count").value(15))
             .andExpect(jsonPath("$[0].space_summary.occupied_space_count").value(0));
-        mockMvc.perform(get("/lots/1/floors/1/spaces"))
+        mockMvc.perform(get("/lots/1/floors/1/spaces")
+                .header("Authorization", ADMIN_AUTH))
             .andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control", "no-store"))
             .andExpect(jsonPath("$.length()").value(15))
             .andExpect(jsonPath("$[0].current_state").value("AVAILABLE"));
     }
@@ -656,11 +665,15 @@ class ParkingPersistenceIntegrationTest {
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.occupied_space_count").value(1))
             .andExpect(jsonPath("$.available_space_count").value(44));
-        mockMvc.perform(get("/lots/1/floors"))
+        mockMvc.perform(get("/lots/1/floors")
+                .header("Authorization", ADMIN_AUTH))
             .andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control", "no-store"))
             .andExpect(jsonPath("$[0].space_summary.occupied_space_count").value(1));
-        mockMvc.perform(get("/lots/1/floors/1/spaces"))
+        mockMvc.perform(get("/lots/1/floors/1/spaces")
+                .header("Authorization", ADMIN_AUTH))
             .andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control", "no-store"))
             .andExpect(jsonPath("$[0].current_state").value("OCCUPIED"));
         mockMvc.perform(post("/lots/1/parking_sessions/exit").contentType(MediaType.APPLICATION_JSON)
                 .content(plateJson(PLATE_A)))
@@ -962,5 +975,43 @@ class ParkingPersistenceIntegrationTest {
             parkingService.getParkingSession(LOT_ID, 1L)
                 .exitTime()
         );
+    }
+
+    // Phase 5: Administrator authentication (2)
+
+    @Test
+    void protectedReadsRequireAdminKeyWithoutChangingPersistentState() throws Exception {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+        ParkingSessionSnapshot original = parkingService.getParkingSession(LOT_ID, 1L);
+
+        for (String path : List.of(
+                "/admin/auth/verify",
+                "/lots/1/floors",
+                "/lots/1/floors/1/spaces")) {
+            mockMvc.perform(get(path))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("WWW-Authenticate", "Bearer"))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.error_code").value("ADMIN_KEY_INVALID"));
+
+            mockMvc.perform(get(path).header("Authorization", "Bearer wrong-key"))
+                .andExpect(status().isUnauthorized())
+                .andExpect(header().string("WWW-Authenticate", "Bearer"))
+                .andExpect(header().string("Cache-Control", "no-store"))
+                .andExpect(jsonPath("$.error_code").value("ADMIN_KEY_INVALID"));
+        }
+
+        assertEquals(original, parkingService.getParkingSession(LOT_ID, 1L));
+        assertEquals(1L, sessionCount());
+        assertEquals(2L, nextSessionId());
+        assertEquals(new SpaceSummary(45, 1, 44), parkingService.getSpaceSummary(LOT_ID));
+    }
+
+    @Test
+    void verifyAdminKeyWithFullApplicationContext() throws Exception {
+        mockMvc.perform(get("/admin/auth/verify").header("Authorization", ADMIN_AUTH))
+            .andExpect(status().isNoContent())
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(content().string(""));
     }
 }

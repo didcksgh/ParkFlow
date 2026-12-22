@@ -18,11 +18,13 @@ import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
+import com.parkflow.config.AdminWebConfig;
 import com.parkflow.domain.FloorSummary;
 import com.parkflow.domain.ParkingEntryResult;
 import com.parkflow.domain.ParkingExitResult;
@@ -34,8 +36,13 @@ import com.parkflow.exception.ParkingException;
 import com.parkflow.exception.ParkingFailure;
 import com.parkflow.service.ParkingService;
 
-@WebMvcTest(ParkingRestController.class)
+@WebMvcTest(
+    controllers = {ParkingRestController.class, AdminAuthController.class},
+    properties = "parkflow.admin.key=test-admin-key"
+)
+@Import(AdminWebConfig.class)
 class ParkingRestControllerTest {
+    private static final String ADMIN_AUTH = "Bearer test-admin-key";
     private static final int LOT_ID = 1;
     private static final int UNKNOWN_LOT_ID = 999;
     private static final long SESSION_ID = 130L;
@@ -345,7 +352,7 @@ class ParkingRestControllerTest {
         verifyNoInteractions(service);
     }
 
-    // Floor summaries (admin authentication is not implemented in this phase)
+    // Floor summaries (administrator authentication required)
 
     @Test
     void getFloorSummaries_returnsNestedSummaries() throws Exception {
@@ -354,7 +361,8 @@ class ParkingRestControllerTest {
             new FloorSummary(2, new SpaceSummary(10, 3, 7))
         ));
 
-        mockMvc.perform(get(FLOORS_PATH))
+        mockMvc.perform(get(FLOORS_PATH).header("Authorization", ADMIN_AUTH))
+            .andExpect(header().string("Cache-Control", "no-store"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.length()").value(2))
             .andExpect(jsonPath("$[0].floor_number").value(1))
@@ -373,7 +381,8 @@ class ParkingRestControllerTest {
     void getFloorSummaries_whenNoFloors_returnsEmptyArray() throws Exception {
         when(service.getFloorSummaries(LOT_ID)).thenReturn(List.of());
 
-        mockMvc.perform(get(FLOORS_PATH))
+        mockMvc.perform(get(FLOORS_PATH).header("Authorization", ADMIN_AUTH))
+            .andExpect(header().string("Cache-Control", "no-store"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$").isArray())
             .andExpect(jsonPath("$.length()").value(0));
@@ -387,7 +396,8 @@ class ParkingRestControllerTest {
         when(service.getFloorSummaries(UNKNOWN_LOT_ID))
             .thenThrow(new ParkingException(ParkingFailure.LOT_NOT_FOUND, message));
 
-        mockMvc.perform(get("/lots/999/floors"))
+        mockMvc.perform(get("/lots/999/floors").header("Authorization", ADMIN_AUTH))
+            .andExpect(header().string("Cache-Control", "no-store"))
             .andExpect(status().isNotFound())
             .andExpect(jsonPath("$.error_code").value("PARKING_LOT_NOT_FOUND"))
             .andExpect(jsonPath("$.msg").value(message));
@@ -404,7 +414,8 @@ class ParkingRestControllerTest {
             new ParkingSpaceSnapshot(17, 2, 2, ParkingSpaceState.AVAILABLE)
         ));
 
-        mockMvc.perform(get(FLOORS_PATH + "/{floorNumber}/spaces", 2))
+        mockMvc.perform(get(FLOORS_PATH + "/{floorNumber}/spaces", 2).header("Authorization", ADMIN_AUTH))
+            .andExpect(header().string("Cache-Control", "no-store"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$.length()").value(2))
             .andExpect(jsonPath("$[0].space_id").value(16))
@@ -423,7 +434,8 @@ class ParkingRestControllerTest {
     void getFloorSpaces_whenFloorIsEmpty_returnsEmptyArray() throws Exception {
         when(service.getFloorSpaces(LOT_ID, 2)).thenReturn(List.of());
 
-        mockMvc.perform(get(FLOORS_PATH + "/{floorNumber}/spaces", 2))
+        mockMvc.perform(get(FLOORS_PATH + "/{floorNumber}/spaces", 2).header("Authorization", ADMIN_AUTH))
+            .andExpect(header().string("Cache-Control", "no-store"))
             .andExpect(status().isOk())
             .andExpect(jsonPath("$").isArray())
             .andExpect(jsonPath("$.length()").value(0));
@@ -437,7 +449,8 @@ class ParkingRestControllerTest {
         when(service.getFloorSpaces(LOT_ID, 4))
             .thenThrow(new ParkingException(ParkingFailure.FLOOR_NOT_FOUND, message));
 
-        mockMvc.perform(get(FLOORS_PATH + "/{floorNumber}/spaces", 4))
+        mockMvc.perform(get(FLOORS_PATH + "/{floorNumber}/spaces", 4).header("Authorization", ADMIN_AUTH))
+            .andExpect(header().string("Cache-Control", "no-store"))
             .andExpect(status().isNotFound())
             .andExpect(jsonPath("$.error_code").value("PARKING_FLOOR_NOT_FOUND"))
             .andExpect(jsonPath("$.msg").value(message));
@@ -451,7 +464,8 @@ class ParkingRestControllerTest {
         when(service.getFloorSpaces(UNKNOWN_LOT_ID, 2))
             .thenThrow(new ParkingException(ParkingFailure.LOT_NOT_FOUND, message));
 
-        mockMvc.perform(get("/lots/999/floors/2/spaces"))
+        mockMvc.perform(get("/lots/999/floors/2/spaces").header("Authorization", ADMIN_AUTH))
+            .andExpect(header().string("Cache-Control", "no-store"))
             .andExpect(status().isNotFound())
             .andExpect(jsonPath("$.error_code").value("PARKING_LOT_NOT_FOUND"))
             .andExpect(jsonPath("$.msg").value(message));
@@ -472,5 +486,53 @@ class ParkingRestControllerTest {
             .andExpect(jsonPath("$.msg").value("An unexpected internal server error occurred"));
 
         verify(service).exitVehicle(LOT_ID, PLATE_NUMBER);
+    }
+
+    // Phase 5: administrator authentication
+
+    @Test
+    void verifyAdminKey_whenValid_returnsNoContent() throws Exception {
+        mockMvc.perform(get("/admin/auth/verify")
+                .header("Authorization", ADMIN_AUTH))
+            .andExpect(status().isNoContent())
+            .andExpect(header().string("Cache-Control", "no-store"));
+        verifyNoInteractions(service);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "/admin/auth/verify", "/lots/1/floors", "/lots/1/floors/1/spaces"
+    })
+    void protectedEndpoint_whenKeyIsMissing_returnsUnauthorized(String path) throws Exception {
+        mockMvc.perform(get(path))
+            .andExpect(status().isUnauthorized())
+            .andExpect(header().string("WWW-Authenticate", "Bearer"))
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.error_code").value("ADMIN_KEY_INVALID"));
+        verifyNoInteractions(service);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "/admin/auth/verify", "/lots/1/floors", "/lots/1/floors/1/spaces"
+    })
+    void protectedEndpoint_whenKeyIsInvalid_returnsUnauthorized(String path) throws Exception {
+        mockMvc.perform(get(path).header("Authorization", "Bearer wrong-key"))
+            .andExpect(status().isUnauthorized())
+            .andExpect(header().string("WWW-Authenticate", "Bearer"))
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.error_code").value("ADMIN_KEY_INVALID"));
+        verifyNoInteractions(service);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"Basic test-admin-key", "test-admin-key", "Bearer "})
+    void verifyAdminKey_whenMalformed_returnsUnauthorized(String authorization) throws Exception {
+        mockMvc.perform(get("/admin/auth/verify").header("Authorization", authorization))
+            .andExpect(status().isUnauthorized())
+            .andExpect(header().string("WWW-Authenticate", "Bearer"))
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.error_code").value("ADMIN_KEY_INVALID"));
+        verifyNoInteractions(service);
     }
 }

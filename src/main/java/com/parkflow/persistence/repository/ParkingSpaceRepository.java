@@ -5,6 +5,7 @@ import java.util.List;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.query.Param;
+import org.springframework.data.domain.Pageable;
 
 import com.parkflow.persistence.entity.ParkingSpaceEntity;
 import com.parkflow.persistence.entity.id.ParkingSpaceId;
@@ -35,6 +36,7 @@ public interface ParkingSpaceRepository extends
                 ORDER BY ps.floorNumber ASC, ps.spaceNumber ASC       
         """)
         public List<ParkingSpaceEntity> findAvailableSpacesByLotId(
-                @Param("lotId") int lotId
+                @Param("lotId") int lotId,
+                Pageable pageable
         );
-}
+} 

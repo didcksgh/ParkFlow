@@ -1,10 +1,12 @@
 package com.parkflow.service;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 
 import com.parkflow.domain.FloorSummary;
@@ -18,10 +20,15 @@ import com.parkflow.domain.Vehicle;
 import com.parkflow.exception.ParkingException;
 import com.parkflow.exception.ParkingFailure;
 import com.parkflow.persistence.entity.ParkingLotEntity;
+import com.parkflow.persistence.entity.ParkingSessionEntity;
+import com.parkflow.persistence.entity.ParkingSpaceEntity;
 import com.parkflow.persistence.repository.ParkingFloorRepository;
 import com.parkflow.persistence.repository.ParkingLotRepository;
 import com.parkflow.persistence.repository.ParkingSessionRepository;
 import com.parkflow.persistence.repository.ParkingSpaceRepository;
+
+import jakarta.persistence.EntityManager;
+import jakarta.transaction.Transactional;
 
 @Service 
 public class ParkingService {
@@ -32,6 +39,7 @@ public class ParkingService {
     private final ParkingFloorRepository parkingFloorRepo;
     private final ParkingSpaceRepository parkingSpaceRepo;
     private final ParkingSessionRepository parkingSessionRepo;
+    private final EntityManager entityManager;
 
     public ParkingService(
         Clock clock, 
@@ -39,7 +47,8 @@ public class ParkingService {
         ParkingLotRepository parkingLotRepo,
         ParkingFloorRepository parkingFloorRepo,
         ParkingSpaceRepository parkingSpaceRepo,
-        ParkingSessionRepository parkingSessionRepo
+        ParkingSessionRepository parkingSessionRepo,
+        EntityManager entityManager
     ) {
         this.clock = clock;
         this.parkingLots = parkingLots;
@@ -47,6 +56,7 @@ public class ParkingService {
         this.parkingFloorRepo = parkingFloorRepo;
         this.parkingSpaceRepo = parkingSpaceRepo;
         this.parkingSessionRepo = parkingSessionRepo;
+        this.entityManager = entityManager;
     }
 
     private ParkingLotEntity requireLotEntity(int lotId) {
@@ -91,12 +101,48 @@ public class ParkingService {
 
     }
 
+    @Transactional
     public ParkingEntryResult enterVehicle(int lotId, String plateNumber) {
-        ParkingLot lot = requireLot(lotId);
+        ParkingLotEntity lot = requireLockedLot(lotId);
 
         Vehicle car = new Vehicle(plateNumber);
 
-        return lot.enter(car, clock);
+        //check if the vehicle is already parked
+        if(parkingSessionRepo
+                .findById_LotIdAndPlateNumberAndExitTimeIsNull(lotId, car.getPlateNumber())
+                .isPresent()
+            ) {
+                throw new ParkingException(
+                    ParkingFailure.VEHICLE_ALREADY_PARKED, 
+                    "Vehicle already parked."
+                );
+        }
+
+        List<ParkingSpaceEntity> spaceEntity = parkingSpaceRepo
+                            .findAvailableSpacesByLotId(lotId, PageRequest.of(0, 1));
+
+        if(spaceEntity.isEmpty()) {
+            throw new ParkingException(
+                ParkingFailure.LOT_FULL,
+                "Parking lot is full."
+            );
+
+        }
+
+        ParkingSpaceEntity space = spaceEntity.getFirst();
+                            
+        long sessionId = lot.issueSessionId();
+
+        ParkingSessionEntity sessionEntity = new ParkingSessionEntity(
+            space, 
+            sessionId, 
+            car.getPlateNumber(), 
+            Instant.now(clock)
+        );
+
+        entityManager.persist(sessionEntity);
+
+        return new ParkingEntryResult(sessionId, space.getFloorNumber(), space.getSpaceNumber());
     }
 
     public ParkingExitResult exitVehicle(int lotId, String plateNumber) {

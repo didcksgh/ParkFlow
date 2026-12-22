@@ -90,4 +90,11 @@ public class ParkingSessionEntity {
     public ParkingSpaceEntity getParkingSpace() {
         return parkingSpace;
     }
+
+    public void applyExit(Instant exitTime, long parkingFeeKrw) {
+        int fee = Math.toIntExact(parkingFeeKrw);
+
+        this.exitTime = exitTime;
+        this.parkingFeeKrw = fee;
+    }
 }

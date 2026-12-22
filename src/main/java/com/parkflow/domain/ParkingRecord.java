@@ -58,7 +58,7 @@ public class ParkingRecord {
         return parkingFeeKrw;
     }
 
-    void completeExit(Instant exitTime, long parkingFeeKrw) {
+    public void completeExit(Instant exitTime, long parkingFeeKrw) {
         if(this.out != null) {
             throw new IllegalStateException("Error: The vehicle has already exited");
         }

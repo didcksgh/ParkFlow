@@ -26,4 +26,8 @@ public interface ParkingSessionRepository extends
         //Find the entire parking spaces' active session
         public List<ParkingSessionEntity> 
                 findById_LotIdAndExitTimeIsNull(int lotId);
+
+        //Check if there's a session history
+        public boolean existsById_LotIdAndPlateNumber(
+                int lotId, String plateNumber);
 } 

@@ -30,4 +30,13 @@ public class ParkingLotEntity {
     public long getNextSessionId() {
         return nextSessionId;
     }
+
+    public long issueSessionId() {
+        long sessionId = nextSessionId;
+
+        //check if the next session id is exceeds the boundary
+        nextSessionId = Math.incrementExact(nextSessionId);
+
+        return sessionId;
+    }
 }

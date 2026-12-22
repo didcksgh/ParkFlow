@@ -1,8 +1,9 @@
 package com.parkflow.api.exception;
 
+import org.hibernate.dialect.lock.PessimisticEntityLockException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
-
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.MethodArgumentNotValidException;
@@ -14,6 +15,8 @@ import org.springframework.web.method.annotation.HandlerMethodValidationExceptio
 import com.parkflow.api.dto.ErrorResponse;
 import com.parkflow.exception.ParkingException;
 import com.parkflow.exception.ParkingFailure;
+
+import jakarta.persistence.LockTimeoutException;
 
 @RestControllerAdvice 
 public class GlobalExceptionHandler {
@@ -98,6 +101,24 @@ public class GlobalExceptionHandler {
             new ErrorResponse(
                 "INTERNAL_SERVER_ERROR",
                 "An unexpected internal server error occurred"
+            )
+        );
+    }
+
+    @ExceptionHandler({
+        PessimisticLockingFailureException.class,
+        PessimisticEntityLockException.class,
+        LockTimeoutException.class
+    })
+    public ResponseEntity<ErrorResponse> handleConcurrencyFailure(
+        RuntimeException exception
+    ) {
+        log.warn("Database locking operation failed", exception);
+
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE).body(
+            new ErrorResponse(
+                "PARKING_LOT_BUSY",
+                "Parking lot is temporarily busy. Check the current state before retrying."
             )
         );
     }

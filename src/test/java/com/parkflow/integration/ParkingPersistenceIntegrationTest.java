@@ -755,4 +755,212 @@ class ParkingPersistenceIntegrationTest {
         assertEquals(0L, sessionCount());
         assertEquals(1L, nextSessionId());
     }
+
+    @Test
+    void concurrentEntryAndExitPreserveParkingCapacity() throws Exception {
+        for (int i = 0; i < 45; i++) {
+            parkingService.enterVehicle(LOT_ID, plate(i));
+        }
+
+        assertEquals(
+            new SpaceSummary(45, 45, 0),
+            parkingService.getSpaceSummary(LOT_ID)
+        );
+
+        List<Callable<EntryAttempt>> operations = List.of(
+            () -> attemptEntry(PLATE_A),
+            () -> {
+                parkingService.exitVehicle(LOT_ID, plate(0));
+                return new EntryAttempt(null, null);
+            }
+        );
+
+        List<EntryAttempt> results = concurrently(operations);
+        EntryAttempt entry = results.getFirst();
+
+        assertNotNull(
+            parkingService.getParkingSession(LOT_ID, 1L).exitTime()
+        );
+
+        if (entry.result() != null) {
+            assertEquals(
+                new ParkingEntryResult(46L, 1, 1),
+                entry.result()
+            );
+
+            assertEquals(
+                new SpaceSummary(45, 45, 0),
+                parkingService.getSpaceSummary(LOT_ID)
+            );
+
+            assertEquals(46L, sessionCount());
+            assertEquals(47L, nextSessionId());
+
+        } else {
+            assertEquals(ParkingFailure.LOT_FULL, entry.failure());
+
+            assertEquals(
+                new SpaceSummary(45, 44, 1),
+                parkingService.getSpaceSummary(LOT_ID)
+            );
+
+            assertEquals(45L, sessionCount());
+            assertEquals(46L, nextSessionId());
+        }
+
+        assertEquals(
+            count("""
+                SELECT COUNT(*)
+                FROM parking_session
+                WHERE lot_id = 1 AND exit_time IS NULL
+                """),
+            count("""
+                SELECT COUNT(DISTINCT active_space_id)
+                FROM parking_session
+                WHERE lot_id = 1
+                """)
+        );
+    }
+
+    @Test
+    void lockTimeoutReturnsServiceUnavailableWithoutChangingState() {
+        TransactionTemplate tx =
+            new TransactionTemplate(transactionManager);
+
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+
+        try {
+            tx.executeWithoutResult(status -> {
+
+                Integer lockedLot = jdbcTemplate.queryForObject("""
+                    SELECT lot_id
+                    FROM parking_lot
+                    WHERE lot_id = 1
+                    FOR UPDATE
+                    """, Integer.class);
+
+                assertEquals(LOT_ID, lockedLot);
+
+                Future<?> request = pool.submit(() -> {
+                    mockMvc.perform(
+                        post("/lots/1/parking_sessions")
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content(plateJson(PLATE_A))
+                    )
+                    .andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.error_code")
+                        .value("PARKING_LOT_BUSY"));
+
+                    return null;
+                });
+
+                assertDoesNotThrow(
+                    () -> request.get(15, TimeUnit.SECONDS)
+                );
+            });
+
+        } finally {
+            pool.shutdownNow();
+
+            assertDoesNotThrow(() ->
+                assertTrue(pool.awaitTermination(
+                    30, TimeUnit.SECONDS
+                ))
+            );
+        }
+
+        assertEquals(0L, sessionCount());
+        assertEquals(1L, nextSessionId());
+
+        assertEquals(
+            new SpaceSummary(45, 0, 45),
+            parkingService.getSpaceSummary(LOT_ID)
+        );
+
+        // Verify that normal operations resume after releasing the lock.
+        assertEquals(
+            new ParkingEntryResult(1L, 1, 1),
+            parkingService.enterVehicle(LOT_ID, PLATE_A)
+        );
+    }
+
+    @Test
+    void uncommittedExitDoesNotExposeSpaceAsAvailable() {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+
+        TransactionTemplate tx =
+            new TransactionTemplate(transactionManager);
+
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+
+        try {
+            tx.executeWithoutResult(status -> {
+                parkingService.exitVehicle(LOT_ID, PLATE_A);
+
+                // Execute UPDATE before transaction commit.
+                entityManager.flush();
+
+                assertEquals(1L, count("""
+                    SELECT COUNT(*)
+                    FROM parking_session
+                    WHERE lot_id = 1
+                    AND session_id = 1
+                    AND exit_time IS NOT NULL
+                    """));
+
+                Future<?> reader = pool.submit(() -> {
+
+                    assertEquals(
+                        new SpaceSummary(45, 1, 44),
+                        parkingService.getSpaceSummary(LOT_ID)
+                    );
+
+                    assertEquals(
+                        ParkingSpaceState.OCCUPIED,
+                        parkingService.getFloorSpaces(LOT_ID, 1)
+                            .getFirst()
+                            .currentState()
+                    );
+
+                    assertNull(
+                        parkingService.getParkingSession(LOT_ID, 1L)
+                            .exitTime()
+                    );
+
+                    return null;
+                });
+
+                assertDoesNotThrow(
+                    () -> reader.get(10, TimeUnit.SECONDS)
+                );
+            });
+
+        } finally {
+            pool.shutdownNow();
+
+            assertDoesNotThrow(() ->
+                assertTrue(pool.awaitTermination(
+                    30, TimeUnit.SECONDS
+                ))
+            );
+        }
+
+        // The committed exit is now visible to other transactions.
+        assertEquals(
+            new SpaceSummary(45, 0, 45),
+            parkingService.getSpaceSummary(LOT_ID)
+        );
+
+        assertEquals(
+            ParkingSpaceState.AVAILABLE,
+            parkingService.getFloorSpaces(LOT_ID, 1)
+                .getFirst()
+                .currentState()
+        );
+
+        assertNotNull(
+            parkingService.getParkingSession(LOT_ID, 1L)
+                .exitTime()
+        );
+    }
 }

@@ -1,6 +1,7 @@
 package com.parkflow.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
@@ -16,8 +17,13 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.data.domain.PageRequest;
+
+import jakarta.persistence.EntityManager;
 
 import com.parkflow.domain.FloorSummary;
 import com.parkflow.domain.ParkingEntryResult;
@@ -31,25 +37,279 @@ import com.parkflow.domain.Vehicle;
 import com.parkflow.exception.ParkingException;
 import com.parkflow.exception.ParkingFailure;
 
+import com.parkflow.persistence.entity.ParkingLotEntity;
+import com.parkflow.persistence.entity.ParkingFloorEntity;
+import com.parkflow.persistence.entity.ParkingSpaceEntity;
+import com.parkflow.persistence.entity.ParkingSessionEntity;
+
+import com.parkflow.persistence.repository.ParkingLotRepository;
+import com.parkflow.persistence.repository.ParkingFloorRepository;
+import com.parkflow.persistence.repository.ParkingSpaceRepository;
+import com.parkflow.persistence.repository.ParkingSessionRepository;
+
 class ParkingServiceTest {
+
     private static final int LOT_ID = 1;
     private static final int UNKNOWN_LOT_ID = 999;
     private static final String PLATE_NUMBER = "123가4567";
+
     private static final Clock CLOCK = Clock.fixed(
         Instant.parse("2026-11-05T10:00:00Z"),
         ZoneOffset.UTC
     );
 
     private final ParkingLot lot = mock(ParkingLot.class);
+
+    private final ParkingLotRepository parkingLotRepo =
+        mock(ParkingLotRepository.class);
+
+    private final ParkingFloorRepository parkingFloorRepo =
+        mock(ParkingFloorRepository.class);
+
+    private final ParkingSpaceRepository parkingSpaceRepo =
+        mock(ParkingSpaceRepository.class);
+
+    private final ParkingSessionRepository parkingSessionRepo =
+        mock(ParkingSessionRepository.class);
+
+    private final EntityManager entityManager =
+        mock(EntityManager.class);
+
     private final ParkingService service = new ParkingService(
-        CLOCK, Map.of(LOT_ID, lot)
+        CLOCK,
+        Map.of(LOT_ID, lot),
+        parkingLotRepo,
+        parkingFloorRepo,
+        parkingSpaceRepo,
+        parkingSessionRepo,
+        entityManager
     );
 
-    // Successful delegation and return values
+    // MySQL-based vehicle entry tests
+
+    @Test
+    void enterVehicle_persistsSessionAndReturnsResult() {
+
+        ParkingLotEntity lotEntity =
+            new ParkingLotEntity(LOT_ID);
+
+        ParkingFloorEntity floorEntity =
+            new ParkingFloorEntity(lotEntity, 2);
+
+        ParkingSpaceEntity spaceEntity =
+            new ParkingSpaceEntity(floorEntity, 18, 3);
+
+        when(parkingLotRepo.findByIdForUpdate(LOT_ID))
+            .thenReturn(Optional.of(lotEntity));
+
+        when(parkingSessionRepo
+            .findById_LotIdAndPlateNumberAndExitTimeIsNull(
+                LOT_ID, PLATE_NUMBER
+            ))
+            .thenReturn(Optional.empty());
+
+        when(parkingSpaceRepo.findAvailableSpacesByLotId(
+            LOT_ID, PageRequest.of(0, 1)
+        )).thenReturn(List.of(spaceEntity));
+
+        ParkingEntryResult actual =
+            service.enterVehicle(LOT_ID, PLATE_NUMBER);
+
+        ParkingEntryResult expected =
+            new ParkingEntryResult(1L, 2, 3);
+
+        assertEquals(expected, actual);
+
+        // Verify session ID counter increment
+        assertEquals(2L, lotEntity.getNextSessionId());
+
+        // Capture the newly created session
+        ArgumentCaptor<ParkingSessionEntity> captor =
+            ArgumentCaptor.forClass(ParkingSessionEntity.class);
+
+        verify(entityManager).persist(captor.capture());
+
+        ParkingSessionEntity savedSession = captor.getValue();
+
+        assertEquals(LOT_ID, savedSession.getId().getLotId());
+        assertEquals(1L, savedSession.getId().getSessionId());
+        assertEquals(18, savedSession.getSpaceId());
+        assertEquals(PLATE_NUMBER, savedSession.getPlateNumber());
+        assertEquals(CLOCK.instant(), savedSession.getEntryTime());
+
+        assertNull(savedSession.getExitTime());
+        assertNull(savedSession.getParkingFeeKrw());
+
+        assertSame(spaceEntity, savedSession.getParkingSpace());
+
+        verifyNoInteractions(lot);
+    }
+
+    @Test
+    void enterVehicle_whenLotNotFound_throwsException() {
+
+        when(parkingLotRepo.findByIdForUpdate(UNKNOWN_LOT_ID))
+            .thenReturn(Optional.empty());
+
+        ParkingException exception = assertThrows(
+            ParkingException.class,
+            () -> service.enterVehicle(
+                UNKNOWN_LOT_ID, PLATE_NUMBER
+            )
+        );
+
+        assertEquals(
+            ParkingFailure.LOT_NOT_FOUND,
+            exception.getFailure()
+        );
+
+        verifyNoInteractions(
+            lot,
+            parkingSessionRepo,
+            parkingSpaceRepo,
+            entityManager
+        );
+    }
+
+    @Test
+    void enterVehicle_whenVehicleAlreadyParked_throwsException() {
+
+        ParkingLotEntity lotEntity =
+            new ParkingLotEntity(LOT_ID);
+
+        ParkingSessionEntity activeSession =
+            mock(ParkingSessionEntity.class);
+
+        when(parkingLotRepo.findByIdForUpdate(LOT_ID))
+            .thenReturn(Optional.of(lotEntity));
+
+        when(parkingSessionRepo
+            .findById_LotIdAndPlateNumberAndExitTimeIsNull(
+                LOT_ID, PLATE_NUMBER
+            ))
+            .thenReturn(Optional.of(activeSession));
+
+        ParkingException exception = assertThrows(
+            ParkingException.class,
+            () -> service.enterVehicle(LOT_ID, PLATE_NUMBER)
+        );
+
+        assertEquals(
+            ParkingFailure.VEHICLE_ALREADY_PARKED,
+            exception.getFailure()
+        );
+
+        // Failed entry must not consume a session ID
+        assertEquals(1L, lotEntity.getNextSessionId());
+
+        verifyNoInteractions(
+            lot,
+            parkingSpaceRepo,
+            entityManager
+        );
+    }
+
+    @Test
+    void enterVehicle_whenLotFull_throwsException() {
+
+        ParkingLotEntity lotEntity =
+            new ParkingLotEntity(LOT_ID);
+
+        when(parkingLotRepo.findByIdForUpdate(LOT_ID))
+            .thenReturn(Optional.of(lotEntity));
+
+        when(parkingSessionRepo
+            .findById_LotIdAndPlateNumberAndExitTimeIsNull(
+                LOT_ID, PLATE_NUMBER
+            ))
+            .thenReturn(Optional.empty());
+
+        when(parkingSpaceRepo.findAvailableSpacesByLotId(
+            LOT_ID, PageRequest.of(0, 1)
+        )).thenReturn(List.of());
+
+        ParkingException exception = assertThrows(
+            ParkingException.class,
+            () -> service.enterVehicle(LOT_ID, PLATE_NUMBER)
+        );
+
+        assertEquals(
+            ParkingFailure.LOT_FULL,
+            exception.getFailure()
+        );
+
+        assertEquals(1L, lotEntity.getNextSessionId());
+
+        verifyNoInteractions(lot, entityManager);
+    }
+
+    @Test
+    void enterVehicle_usesRequestedLotOnly() {
+
+        int otherLotId = 2;
+
+        ParkingLotEntity otherLotEntity =
+            new ParkingLotEntity(otherLotId);
+
+        ParkingFloorEntity floorEntity =
+            new ParkingFloorEntity(otherLotEntity, 1);
+
+        ParkingSpaceEntity spaceEntity =
+            new ParkingSpaceEntity(floorEntity, 4, 4);
+
+        when(parkingLotRepo.findByIdForUpdate(otherLotId))
+            .thenReturn(Optional.of(otherLotEntity));
+
+        when(parkingSessionRepo
+            .findById_LotIdAndPlateNumberAndExitTimeIsNull(
+                otherLotId, PLATE_NUMBER
+            ))
+            .thenReturn(Optional.empty());
+
+        when(parkingSpaceRepo.findAvailableSpacesByLotId(
+            otherLotId, PageRequest.of(0, 1)
+        )).thenReturn(List.of(spaceEntity));
+
+        ParkingEntryResult actual =
+            service.enterVehicle(otherLotId, PLATE_NUMBER);
+
+        assertEquals(
+            new ParkingEntryResult(1L, 1, 4),
+            actual
+        );
+
+        verify(parkingLotRepo).findByIdForUpdate(otherLotId);
+
+        verify(parkingSessionRepo)
+            .findById_LotIdAndPlateNumberAndExitTimeIsNull(
+                otherLotId, PLATE_NUMBER
+            );
+
+        verify(parkingSpaceRepo).findAvailableSpacesByLotId(
+            otherLotId, PageRequest.of(0, 1)
+        );
+
+        ArgumentCaptor<ParkingSessionEntity> captor =
+            ArgumentCaptor.forClass(ParkingSessionEntity.class);
+
+        verify(entityManager).persist(captor.capture());
+
+        assertEquals(
+            otherLotId,
+            captor.getValue().getId().getLotId()
+        );
+
+        verifyNoInteractions(lot);
+    }
+
+    // Legacy in-memory operations
+    // Retained until the remaining persistence migration is complete.
 
     @Test
     void getSpaceSummary_returnsSummaryFromLot() {
+
         SpaceSummary expected = new SpaceSummary(45, 5, 40);
+
         when(lot.getSpaceSummary()).thenReturn(expected);
 
         SpaceSummary actual = service.getSpaceSummary(LOT_ID);
@@ -59,42 +319,49 @@ class ParkingServiceTest {
     }
 
     @Test
-    void enterVehicle_delegatesEntryAndReturnsResult() {
-        ParkingEntryResult expected = new ParkingEntryResult(42L, 2, 3);
-        when(lot.enter(any(Vehicle.class), same(CLOCK))).thenReturn(expected);
-
-        ParkingEntryResult actual = service.enterVehicle(LOT_ID, PLATE_NUMBER);
-
-        assertEquals(expected, actual);
-        verify(lot).enter(
-            argThat(car -> car != null && PLATE_NUMBER.equals(car.getPlateNumber())),
-            same(CLOCK)
-        );
-    }
-
-    @Test
     void exitVehicle_delegatesExitAndReturnsResult() {
-        ParkingExitResult expected = new ParkingExitResult(95L, 7000L);
-        when(lot.exit(any(Vehicle.class), same(CLOCK))).thenReturn(expected);
 
-        ParkingExitResult actual = service.exitVehicle(LOT_ID, PLATE_NUMBER);
+        ParkingExitResult expected =
+            new ParkingExitResult(95L, 7000L);
+
+        when(lot.exit(any(Vehicle.class), same(CLOCK)))
+            .thenReturn(expected);
+
+        ParkingExitResult actual =
+            service.exitVehicle(LOT_ID, PLATE_NUMBER);
 
         assertEquals(expected, actual);
+
         verify(lot).exit(
-            argThat(car -> car != null && PLATE_NUMBER.equals(car.getPlateNumber())),
+            argThat(car ->
+                car != null &&
+                PLATE_NUMBER.equals(car.getPlateNumber())
+            ),
             same(CLOCK)
         );
     }
 
     @Test
     void getParkingSession_returnsSnapshotFromLot() {
-        long sessionId = 42L;
-        ParkingSessionSnapshot expected = new ParkingSessionSnapshot(
-            sessionId, PLATE_NUMBER, CLOCK.instant(), null, null, 2, 3
-        );
-        when(lot.getParkingSession(sessionId)).thenReturn(expected);
 
-        ParkingSessionSnapshot actual = service.getParkingSession(LOT_ID, sessionId);
+        long sessionId = 42L;
+
+        ParkingSessionSnapshot expected =
+            new ParkingSessionSnapshot(
+                sessionId,
+                PLATE_NUMBER,
+                CLOCK.instant(),
+                null,
+                null,
+                2,
+                3
+            );
+
+        when(lot.getParkingSession(sessionId))
+            .thenReturn(expected);
+
+        ParkingSessionSnapshot actual =
+            service.getParkingSession(LOT_ID, sessionId);
 
         assertEquals(expected, actual);
         verify(lot).getParkingSession(sessionId);
@@ -102,19 +369,33 @@ class ParkingServiceTest {
 
     @Test
     void getParkingHistory_returnsHistoryFromLot() {
+
         List<ParkingSessionSnapshot> expected = List.of(
             new ParkingSessionSnapshot(
-                41L, PLATE_NUMBER, CLOCK.instant().minusSeconds(3600),
-                CLOCK.instant(), 3000L, 1, 2
+                41L,
+                PLATE_NUMBER,
+                CLOCK.instant().minusSeconds(3600),
+                CLOCK.instant(),
+                3000L,
+                1,
+                2
             ),
             new ParkingSessionSnapshot(
-                42L, PLATE_NUMBER, CLOCK.instant().plusSeconds(60),
-                null, null, 2, 3
+                42L,
+                PLATE_NUMBER,
+                CLOCK.instant().plusSeconds(60),
+                null,
+                null,
+                2,
+                3
             )
         );
-        when(lot.getParkingHistory(PLATE_NUMBER)).thenReturn(expected);
 
-        List<ParkingSessionSnapshot> actual = service.getParkingHistory(LOT_ID, PLATE_NUMBER);
+        when(lot.getParkingHistory(PLATE_NUMBER))
+            .thenReturn(expected);
+
+        List<ParkingSessionSnapshot> actual =
+            service.getParkingHistory(LOT_ID, PLATE_NUMBER);
 
         assertEquals(expected, actual);
         verify(lot).getParkingHistory(PLATE_NUMBER);
@@ -122,13 +403,20 @@ class ParkingServiceTest {
 
     @Test
     void getFloorSummaries_returnsSummariesFromLot() {
+
         List<FloorSummary> expected = List.of(
-            new FloorSummary(1, new SpaceSummary(2, 2, 0)),
-            new FloorSummary(2, new SpaceSummary(3, 1, 2))
+            new FloorSummary(
+                1, new SpaceSummary(2, 2, 0)
+            ),
+            new FloorSummary(
+                2, new SpaceSummary(3, 1, 2)
+            )
         );
+
         when(lot.getFloorSummaries()).thenReturn(expected);
 
-        List<FloorSummary> actual = service.getFloorSummaries(LOT_ID);
+        List<FloorSummary> actual =
+            service.getFloorSummaries(LOT_ID);
 
         assertEquals(expected, actual);
         verify(lot).getFloorSummaries();
@@ -136,62 +424,78 @@ class ParkingServiceTest {
 
     @Test
     void getFloorSpaces_returnsSpacesFromLot() {
-        int floorNumber = 2;
-        List<ParkingSpaceSnapshot> expected = List.of(
-            new ParkingSpaceSnapshot(3, floorNumber, 1, ParkingSpaceState.OCCUPIED),
-            new ParkingSpaceSnapshot(4, floorNumber, 2, ParkingSpaceState.AVAILABLE)
-        );
-        when(lot.getFloorSpaces(floorNumber)).thenReturn(expected);
 
-        List<ParkingSpaceSnapshot> actual = service.getFloorSpaces(LOT_ID, floorNumber);
+        int floorNumber = 2;
+
+        List<ParkingSpaceSnapshot> expected = List.of(
+            new ParkingSpaceSnapshot(
+                3,
+                floorNumber,
+                1,
+                ParkingSpaceState.OCCUPIED
+            ),
+            new ParkingSpaceSnapshot(
+                4,
+                floorNumber,
+                2,
+                ParkingSpaceState.AVAILABLE
+            )
+        );
+
+        when(lot.getFloorSpaces(floorNumber))
+            .thenReturn(expected);
+
+        List<ParkingSpaceSnapshot> actual =
+            service.getFloorSpaces(LOT_ID, floorNumber);
 
         assertEquals(expected, actual);
         verify(lot).getFloorSpaces(floorNumber);
     }
 
-    // Missing parking lot: representative query and both mutation paths
-
     @Test
     void getSpaceSummary_whenLotNotFound_throwsException() {
+
         ParkingException exception = assertThrows(
             ParkingException.class,
             () -> service.getSpaceSummary(UNKNOWN_LOT_ID)
         );
 
-        assertEquals(ParkingFailure.LOT_NOT_FOUND, exception.getFailure());
-        verifyNoInteractions(lot);
-    }
-
-    @Test
-    void enterVehicle_whenLotNotFound_throwsException() {
-        ParkingException exception = assertThrows(
-            ParkingException.class,
-            () -> service.enterVehicle(UNKNOWN_LOT_ID, PLATE_NUMBER)
+        assertEquals(
+            ParkingFailure.LOT_NOT_FOUND,
+            exception.getFailure()
         );
 
-        assertEquals(ParkingFailure.LOT_NOT_FOUND, exception.getFailure());
         verifyNoInteractions(lot);
     }
 
     @Test
     void exitVehicle_whenLotNotFound_throwsException() {
+
         ParkingException exception = assertThrows(
             ParkingException.class,
-            () -> service.exitVehicle(UNKNOWN_LOT_ID, PLATE_NUMBER)
+            () -> service.exitVehicle(
+                UNKNOWN_LOT_ID, PLATE_NUMBER
+            )
         );
 
-        assertEquals(ParkingFailure.LOT_NOT_FOUND, exception.getFailure());
+        assertEquals(
+            ParkingFailure.LOT_NOT_FOUND,
+            exception.getFailure()
+        );
+
         verifyNoInteractions(lot);
     }
 
-    // Domain exception propagation
-
     @Test
     void exitVehicle_propagatesDomainException() {
+
         ParkingException expected = new ParkingException(
-            ParkingFailure.SESSION_ALREADY_CLOSED, "Parking session already exited."
+            ParkingFailure.SESSION_ALREADY_CLOSED,
+            "Parking session already exited."
         );
-        when(lot.exit(any(Vehicle.class), same(CLOCK))).thenThrow(expected);
+
+        when(lot.exit(any(Vehicle.class), same(CLOCK)))
+            .thenThrow(expected);
 
         ParkingException actual = assertThrows(
             ParkingException.class,
@@ -203,11 +507,16 @@ class ParkingServiceTest {
 
     @Test
     void getParkingSession_propagatesDomainException() {
+
         long sessionId = 999L;
+
         ParkingException expected = new ParkingException(
-            ParkingFailure.SESSION_NOT_FOUND, "Parking session not found: " + sessionId
+            ParkingFailure.SESSION_NOT_FOUND,
+            "Parking session not found: " + sessionId
         );
-        when(lot.getParkingSession(sessionId)).thenThrow(expected);
+
+        when(lot.getParkingSession(sessionId))
+            .thenThrow(expected);
 
         ParkingException actual = assertThrows(
             ParkingException.class,
@@ -215,27 +524,5 @@ class ParkingServiceTest {
         );
 
         assertSame(expected, actual);
-    }
-
-    // Lot routing (no domain state or allocation algorithm involved)
-
-    @Test
-    void enterVehicle_delegatesToRequestedLotOnly() {
-        int otherLotId = 2;
-        ParkingLot otherLot = mock(ParkingLot.class);
-        ParkingService multiLotService = new ParkingService(
-            CLOCK, Map.of(LOT_ID, lot, otherLotId, otherLot)
-        );
-        ParkingEntryResult expected = new ParkingEntryResult(73L, 1, 4);
-        when(otherLot.enter(any(Vehicle.class), same(CLOCK))).thenReturn(expected);
-
-        ParkingEntryResult actual = multiLotService.enterVehicle(otherLotId, PLATE_NUMBER);
-
-        assertEquals(expected, actual);
-        verify(otherLot).enter(
-            argThat(car -> car != null && PLATE_NUMBER.equals(car.getPlateNumber())),
-            same(CLOCK)
-        );
-        verifyNoInteractions(lot);
     }
 }

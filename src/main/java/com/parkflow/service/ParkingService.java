@@ -3,12 +3,14 @@ package com.parkflow.service;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.parkflow.domain.FloorSummary;
 import com.parkflow.domain.ParkingEntryResult;
@@ -26,6 +28,7 @@ import com.parkflow.exception.ParkingFailure;
 import com.parkflow.persistence.entity.ParkingLotEntity;
 import com.parkflow.persistence.entity.ParkingSessionEntity;
 import com.parkflow.persistence.entity.ParkingSpaceEntity;
+import com.parkflow.persistence.entity.id.ParkingSessionId;
 import com.parkflow.persistence.mapper.ParkingRecordMapper;
 import com.parkflow.persistence.mapper.ParkingSpaceMapper;
 import com.parkflow.persistence.repository.ParkingFloorRepository;
@@ -34,7 +37,6 @@ import com.parkflow.persistence.repository.ParkingSessionRepository;
 import com.parkflow.persistence.repository.ParkingSpaceRepository;
 
 import jakarta.persistence.EntityManager;
-import jakarta.transaction.Transactional;
 
 @Service 
 public class ParkingService {
@@ -190,24 +192,48 @@ public class ParkingService {
 
     }
 
+    @Transactional(readOnly = true)
     public ParkingSessionSnapshot getParkingSession(int lotId, long sessionId) {
-        ParkingLot lot = requireLot(lotId);
+        requireLotEntity(lotId);
 
-        return lot.getParkingSession(sessionId);
+        ParkingSessionId id = new ParkingSessionId(lotId, sessionId);
+
+        ParkingSessionEntity session = parkingSessionRepo
+                                        .findById(id)
+                                        .orElseThrow(() -> new ParkingException(
+                                            ParkingFailure.SESSION_NOT_FOUND, 
+                                            "Parking session not found: " + sessionId
+                                        ));
+        
+        return ParkingRecordMapper.toSnapshot(session);
     }
 
+    @Transactional(readOnly = true)
     public List<ParkingSessionSnapshot> getParkingHistory(int lotId, String plateNumber) {
-        ParkingLot lot = requireLot(lotId);
+        requireLotEntity(lotId);
+        Vehicle car = new Vehicle(plateNumber);
 
-        return lot.getParkingHistory(plateNumber);
+        List<ParkingSessionEntity> entities = parkingSessionRepo
+                                                .findById_LotIdAndPlateNumberOrderByEntryTimeDescId_SessionIdDesc(
+                                                    lotId, 
+                                                    car.getPlateNumber()
+                                                );
+        
+        List<ParkingSessionSnapshot> history = new ArrayList<>();
+        for(ParkingSessionEntity entity : entities) {
+            history.add(ParkingRecordMapper.toSnapshot(entity));
+        }
+        return List.copyOf(history);
     }
 
+    @Transactional(readOnly = true)
     public List<FloorSummary> getFloorSummaries(int lotId) {
         ParkingLot lot = requireLot(lotId);
 
         return lot.getFloorSummaries();
     }
 
+    @Transactional(readOnly = true)
     public List<ParkingSpaceSnapshot> getFloorSpaces(int lotId, int floorNumber) {
         ParkingLot lot = requireLot(lotId);
 

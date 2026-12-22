@@ -1,6 +1,7 @@
 package com.parkflow.service;
 
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Map;
@@ -12,8 +13,11 @@ import org.springframework.stereotype.Service;
 import com.parkflow.domain.FloorSummary;
 import com.parkflow.domain.ParkingEntryResult;
 import com.parkflow.domain.ParkingExitResult;
+import com.parkflow.domain.ParkingFeePolicy;
 import com.parkflow.domain.ParkingLot;
+import com.parkflow.domain.ParkingRecord;
 import com.parkflow.domain.ParkingSessionSnapshot;
+import com.parkflow.domain.ParkingSpace;
 import com.parkflow.domain.ParkingSpaceSnapshot;
 import com.parkflow.domain.SpaceSummary;
 import com.parkflow.domain.Vehicle;
@@ -22,6 +26,8 @@ import com.parkflow.exception.ParkingFailure;
 import com.parkflow.persistence.entity.ParkingLotEntity;
 import com.parkflow.persistence.entity.ParkingSessionEntity;
 import com.parkflow.persistence.entity.ParkingSpaceEntity;
+import com.parkflow.persistence.mapper.ParkingRecordMapper;
+import com.parkflow.persistence.mapper.ParkingSpaceMapper;
 import com.parkflow.persistence.repository.ParkingFloorRepository;
 import com.parkflow.persistence.repository.ParkingLotRepository;
 import com.parkflow.persistence.repository.ParkingSessionRepository;
@@ -145,12 +151,42 @@ public class ParkingService {
         return new ParkingEntryResult(sessionId, space.getFloorNumber(), space.getSpaceNumber());
     }
 
+    @Transactional
     public ParkingExitResult exitVehicle(int lotId, String plateNumber) {
-        ParkingLot lot = requireLot(lotId);
-
+        requireLockedLot(lotId);
         Vehicle car = new Vehicle(plateNumber);
 
-        return lot.exit(car, clock);
+        Optional<ParkingSessionEntity> sessionEntity = parkingSessionRepo
+                        .findById_LotIdAndPlateNumberAndExitTimeIsNull(lotId, car.getPlateNumber());
+        if(sessionEntity.isEmpty()) {
+            if(parkingSessionRepo.existsById_LotIdAndPlateNumber(lotId, car.getPlateNumber())) {
+                throw new ParkingException(
+                    ParkingFailure.SESSION_ALREADY_CLOSED, 
+                    "Vehicle already exited."
+                );
+            }
+            throw new ParkingException(
+                ParkingFailure.SESSION_NOT_FOUND, 
+                "Parking session not found for the plate: " 
+                + car.getPlateNumber()
+            );
+        }
+
+        ParkingSessionEntity session = sessionEntity.get();
+
+        ParkingSpace space = ParkingSpaceMapper.toDomain(session.getParkingSpace(), true);
+        ParkingRecord record = ParkingRecordMapper.toDomain(session, space);
+
+        Instant exitTime = Instant.now(clock);
+
+        long parkingFeeKrw = ParkingFeePolicy.calculateFee(record.getEnter(), exitTime);
+
+        record.completeExit(exitTime, parkingFeeKrw);
+        session.applyExit(record.getOut(), record.getFee());
+
+        long parkingDurationMin = Duration.between(record.getEnter(), record.getOut()).toMinutes();
+
+        return new ParkingExitResult(parkingDurationMin, parkingFeeKrw);
 
     }
 

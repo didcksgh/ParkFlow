@@ -12,6 +12,7 @@ import java.util.Set;
 
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.parkflow.domain.FloorSummary;
@@ -91,7 +92,7 @@ public class ParkingService {
         return requireLot;
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ParkingEntryResult enterVehicle(int lotId, String plateNumber) {
         ParkingLotEntity lot = requireLockedLot(lotId);
 
@@ -135,7 +136,7 @@ public class ParkingService {
         return new ParkingEntryResult(sessionId, space.getFloorNumber(), space.getSpaceNumber());
     }
 
-    @Transactional
+    @Transactional(isolation = Isolation.READ_COMMITTED)
     public ParkingExitResult exitVehicle(int lotId, String plateNumber) {
         requireLockedLot(lotId);
         Vehicle car = new Vehicle(plateNumber);
@@ -174,7 +175,10 @@ public class ParkingService {
 
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(
+        readOnly = true,
+        isolation = Isolation.REPEATABLE_READ
+    )
     public ParkingSessionSnapshot getParkingSession(int lotId, long sessionId) {
         requireLotEntity(lotId);
 
@@ -190,7 +194,10 @@ public class ParkingService {
         return ParkingRecordMapper.toSnapshot(session);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(
+        readOnly = true,
+        isolation = Isolation.REPEATABLE_READ
+    )
     public List<ParkingSessionSnapshot> getParkingHistory(int lotId, String plateNumber) {
         requireLotEntity(lotId);
         Vehicle car = new Vehicle(plateNumber);
@@ -208,7 +215,10 @@ public class ParkingService {
         return List.copyOf(history);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(
+        readOnly = true,
+        isolation = Isolation.REPEATABLE_READ
+    )
     public SpaceSummary getSpaceSummary(int lotId) {
        requireLotEntity(lotId);
 
@@ -219,7 +229,10 @@ public class ParkingService {
         return new SpaceSummary(total, occupied, total - occupied);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(
+        readOnly = true,
+        isolation = Isolation.REPEATABLE_READ
+    )
     public List<FloorSummary> getFloorSummaries(int lotId) {
         requireLotEntity(lotId);
 
@@ -250,7 +263,10 @@ public class ParkingService {
         return List.copyOf(summaries);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional(
+        readOnly = true,
+        isolation = Isolation.REPEATABLE_READ
+    )
     public List<ParkingSpaceSnapshot> getFloorSpaces(int lotId, int floorNumber) {
         requireLotEntity(lotId);
 

@@ -2,8 +2,11 @@ package com.parkflow.persistence.repository;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
 import com.parkflow.persistence.entity.ParkingSessionEntity;
 import com.parkflow.persistence.entity.id.ParkingSessionId;
@@ -30,4 +33,30 @@ public interface ParkingSessionRepository extends
         //Check if there's a session history
         public boolean existsById_LotIdAndPlateNumber(
                 int lotId, String plateNumber);
+
+        //count active session
+        public long countById_LotIdAndExitTimeIsNull(int lotId);
+
+        @Query("""
+                SELECT sess.parkingSpace.floorNumber AS floorNumber,
+                        COUNT(sess) AS spaceCount
+                FROM ParkingSessionEntity sess
+                WHERE sess.id.lotId = :lotId
+                AND sess.exitTime IS NULL
+                GROUP BY sess.parkingSpace.floorNumber
+
+        """)
+        public List<FloorSpaceCount> countOccupiedSpacesByFloor(@Param("lotId") int lotId);
+
+        @Query("""
+                SELECT sess.spaceId
+                FROM ParkingSessionEntity sess
+                WHERE sess.id.lotId = :lotId
+                AND sess.parkingSpace.floorNumber = :floorNumber
+                AND sess.exitTime IS NULL    
+        """)
+        public Set<Integer> findOccupiedSpaceIdsByFloor(
+                @Param("lotId") int lotId,
+                @Param("floorNumber") int floorNumber
+        );
 } 

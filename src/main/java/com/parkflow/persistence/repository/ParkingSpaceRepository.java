@@ -39,4 +39,16 @@ public interface ParkingSpaceRepository extends
                 @Param("lotId") int lotId,
                 Pageable pageable
         );
+
+        //count total parking spaces
+        public long countById_LotId(int lotId);
+
+        @Query("""
+                SELECT ps.floorNumber AS floorNumber,
+                        COUNT(ps) AS spaceCounts
+                FROM ParkingSpaceEntity ps
+                WHERE ps.id.lotId = :lotId
+                GROUP BY ps.floorNumber
+        """)
+        public List<FloorSpaceCount> countSpacesByFloor(@Param("lotId") int lotId);
 } 

@@ -4,9 +4,11 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -16,21 +18,24 @@ import com.parkflow.domain.FloorSummary;
 import com.parkflow.domain.ParkingEntryResult;
 import com.parkflow.domain.ParkingExitResult;
 import com.parkflow.domain.ParkingFeePolicy;
-import com.parkflow.domain.ParkingLot;
 import com.parkflow.domain.ParkingRecord;
 import com.parkflow.domain.ParkingSessionSnapshot;
 import com.parkflow.domain.ParkingSpace;
 import com.parkflow.domain.ParkingSpaceSnapshot;
+import com.parkflow.domain.ParkingSpaceState;
 import com.parkflow.domain.SpaceSummary;
 import com.parkflow.domain.Vehicle;
 import com.parkflow.exception.ParkingException;
 import com.parkflow.exception.ParkingFailure;
+import com.parkflow.persistence.entity.ParkingFloorEntity;
 import com.parkflow.persistence.entity.ParkingLotEntity;
 import com.parkflow.persistence.entity.ParkingSessionEntity;
 import com.parkflow.persistence.entity.ParkingSpaceEntity;
+import com.parkflow.persistence.entity.id.ParkingFloorId;
 import com.parkflow.persistence.entity.id.ParkingSessionId;
 import com.parkflow.persistence.mapper.ParkingRecordMapper;
 import com.parkflow.persistence.mapper.ParkingSpaceMapper;
+import com.parkflow.persistence.repository.FloorSpaceCount;
 import com.parkflow.persistence.repository.ParkingFloorRepository;
 import com.parkflow.persistence.repository.ParkingLotRepository;
 import com.parkflow.persistence.repository.ParkingSessionRepository;
@@ -40,7 +45,6 @@ import jakarta.persistence.EntityManager;
 
 @Service 
 public class ParkingService {
-    private final Map<Integer, ParkingLot> parkingLots;
     private final Clock clock;
 
     private final ParkingLotRepository parkingLotRepo;
@@ -51,7 +55,6 @@ public class ParkingService {
 
     public ParkingService(
         Clock clock, 
-        Map<Integer, ParkingLot> parkingLots, 
         ParkingLotRepository parkingLotRepo,
         ParkingFloorRepository parkingFloorRepo,
         ParkingSpaceRepository parkingSpaceRepo,
@@ -59,7 +62,6 @@ public class ParkingService {
         EntityManager entityManager
     ) {
         this.clock = clock;
-        this.parkingLots = parkingLots;
         this.parkingLotRepo = parkingLotRepo;
         this.parkingFloorRepo = parkingFloorRepo;
         this.parkingSpaceRepo = parkingSpaceRepo;
@@ -87,26 +89,6 @@ public class ParkingService {
                         );
 
         return requireLot;
-    }
-
-    private ParkingLot requireLot(int lotId) {
-        //search the parking lot with the parking lot id
-        ParkingLot lot = parkingLots.get(lotId);
-
-        //if the lotId is not registered in the pakring lots map
-        ///throw the exception
-        if(lot == null) {
-            throw new ParkingException(ParkingFailure.LOT_NOT_FOUND, "Parking lot not found: " + lotId);
-        }
-
-        return lot; 
-    }
-
-    public SpaceSummary getSpaceSummary(int lotId) {
-        ParkingLot lot = requireLot(lotId);
-
-        return lot.getSpaceSummary();
-
     }
 
     @Transactional
@@ -227,16 +209,83 @@ public class ParkingService {
     }
 
     @Transactional(readOnly = true)
-    public List<FloorSummary> getFloorSummaries(int lotId) {
-        ParkingLot lot = requireLot(lotId);
+    public SpaceSummary getSpaceSummary(int lotId) {
+       requireLotEntity(lotId);
 
-        return lot.getFloorSummaries();
+        int total = Math.toIntExact(parkingSpaceRepo.countById_LotId(lotId));
+        int occupied = Math.toIntExact(parkingSessionRepo.countById_LotIdAndExitTimeIsNull(lotId));
+
+
+        return new SpaceSummary(total, occupied, total - occupied);
+    }
+
+    @Transactional(readOnly = true)
+    public List<FloorSummary> getFloorSummaries(int lotId) {
+        requireLotEntity(lotId);
+
+        List<FloorSummary> summaries = new ArrayList<>();
+
+        List<ParkingFloorEntity> floors = parkingFloorRepo.findById_LotIdOrderById_FloorNumberAsc(lotId);
+        List<FloorSpaceCount> total = parkingSpaceRepo.countSpacesByFloor(lotId);
+        List<FloorSpaceCount> occupied = parkingSessionRepo.countOccupiedSpacesByFloor(lotId);
+        Map<Integer, Long> totalMap = new HashMap<>();
+        Map<Integer, Long> occupiedMap = new HashMap<>();
+
+        for(FloorSpaceCount t : total) {
+            totalMap.put(t.getFloorNumber(), t.getSpaceCount());
+        }
+
+        for(FloorSpaceCount o : occupied) {
+            occupiedMap.put(o.getFloorNumber(), o.getSpaceCount());
+
+        }
+
+        for(ParkingFloorEntity entity : floors) {
+            int floorNumber = entity.getId().getFloorNumber();
+            int t = Math.toIntExact(totalMap.getOrDefault(floorNumber, 0L));
+            int o = Math.toIntExact(occupiedMap.getOrDefault(floorNumber, 0L));
+
+            summaries.add(new FloorSummary(floorNumber, new SpaceSummary(t, o, t- o)));
+        }
+        return List.copyOf(summaries);
     }
 
     @Transactional(readOnly = true)
     public List<ParkingSpaceSnapshot> getFloorSpaces(int lotId, int floorNumber) {
-        ParkingLot lot = requireLot(lotId);
+        requireLotEntity(lotId);
 
-        return lot.getFloorSpaces(floorNumber);
+        if(!parkingFloorRepo.existsById(new ParkingFloorId(lotId, floorNumber))) {
+            throw new ParkingException(
+                ParkingFailure.FLOOR_NOT_FOUND, 
+                "Parking floor is not found: " + floorNumber
+            );
+        }
+
+        List<ParkingSpaceEntity> spaces = parkingSpaceRepo
+            .findById_LotIdAndFloorNumberOrderBySpaceNumberAsc(
+                lotId, 
+                floorNumber
+            );
+        
+        Set<Integer> occupiedSpaces = parkingSessionRepo
+            .findOccupiedSpaceIdsByFloor(
+                lotId, 
+                floorNumber
+            );
+
+        List<ParkingSpaceSnapshot> snapshots = new ArrayList<>();
+
+        for(ParkingSpaceEntity entity : spaces) {
+            int spaceId = entity.getId().getSpaceId();
+            ParkingSpaceState state = occupiedSpaces.contains(spaceId) ? 
+                ParkingSpaceState.OCCUPIED : ParkingSpaceState.AVAILABLE;
+            snapshots.add(new ParkingSpaceSnapshot(
+                spaceId, 
+                entity.getFloorNumber(), 
+                entity.getSpaceNumber(), 
+                state)
+            );
+        }
+        return List.copyOf(snapshots);
     }
 }

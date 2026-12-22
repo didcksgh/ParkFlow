@@ -195,4 +195,148 @@ public class ParkingRecordTest {
         assertEquals(record.getEnter(), record.getOut());
         assertEquals(0, record.getFee());
     }
+    @Test
+    void restore_whenSessionIsActive_preservesActiveState() {
+        Instant entryTime = Instant.now(ENTRY_CLOCK);
+
+        ParkingRecord record = ParkingRecord.restore(
+            130L,
+            "123가4567",
+            entryTime,
+            null,
+            null,
+            space
+        );
+
+        assertEquals(130L, record.getSessionId());
+        assertEquals("123가4567", record.getPlateNumber());
+        assertEquals(entryTime, record.getEnter());
+        assertNull(record.getOut());
+        assertNull(record.getFee());
+        assertSame(space, record.getParkingSpace());
+    }
+
+    @Test
+    void restore_whenSessionIsCompleted_preservesAllFields() {
+        Instant entryTime = Instant.now(ENTRY_CLOCK);
+        Instant exitTime = Instant.parse("2026-11-05T11:35:00Z");
+        Long parkingFeeKrw = 7000L;
+
+        ParkingRecord record = ParkingRecord.restore(
+            130L,
+            "123가4567",
+            entryTime,
+            exitTime,
+            parkingFeeKrw,
+            space
+        );
+
+        assertEquals(130L, record.getSessionId());
+        assertEquals("123가4567", record.getPlateNumber());
+        assertEquals(entryTime, record.getEnter());
+        assertEquals(exitTime, record.getOut());
+        assertEquals(parkingFeeKrw, record.getFee());
+        assertSame(space, record.getParkingSpace());
+    }
+
+    @Test
+    void restore_whenParkingFeeIsZero_succeeds() {
+        Instant entryTime = Instant.now(ENTRY_CLOCK);
+
+        ParkingRecord record = ParkingRecord.restore(
+            130L,
+            "123가4567",
+            entryTime,
+            entryTime,
+            0L,
+            space
+        );
+
+        assertEquals(entryTime, record.getOut());
+        assertEquals(0L, record.getFee());
+    }
+
+    @Test
+    void restore_whenEntryTimeIsNull_throwsException() {
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> ParkingRecord.restore(
+                130L,
+                "123가4567",
+                null,
+                null,
+                null,
+                space
+            )
+        );
+    }
+
+    @Test
+    void restore_whenOnlyExitTimeIsNull_throwsException() {
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> ParkingRecord.restore(
+                130L,
+                "123가4567",
+                Instant.now(ENTRY_CLOCK),
+                null,
+                7000L,
+                space
+            )
+        );
+    }
+
+    @Test
+    void restore_whenOnlyParkingFeeIsNull_throwsException() {
+        Instant exitTime = Instant.parse("2026-11-05T11:35:00Z");
+
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> ParkingRecord.restore(
+                130L,
+                "123가4567",
+                Instant.now(ENTRY_CLOCK),
+                exitTime,
+                null,
+                space
+            )
+        );
+    }
+
+    @ParameterizedTest
+    @ValueSource(longs = {-1L, -7000L})
+    void restore_whenParkingFeeIsNegative_throwsException(
+        long parkingFeeKrw
+    ) {
+        Instant exitTime = Instant.parse("2026-11-05T11:35:00Z");
+
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> ParkingRecord.restore(
+                130L,
+                "123가4567",
+                Instant.now(ENTRY_CLOCK),
+                exitTime,
+                parkingFeeKrw,
+                space
+            )
+        );
+    }
+
+    @Test
+    void restore_whenExitTimeIsBeforeEntryTime_throwsException() {
+        Instant exitTime = Instant.parse("2026-11-05T09:35:00Z");
+
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> ParkingRecord.restore(
+                130L,
+                "123가4567",
+                Instant.now(ENTRY_CLOCK),
+                exitTime,
+                7000L,
+                space
+            )
+        );
+    }
 }

@@ -9,3 +9,5 @@ target/
 
 ### example ###
 /src/main/java/com/parkflow/example/
+
+.env

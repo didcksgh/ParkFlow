@@ -60,4 +60,18 @@ public class ParkingSpace {
     ParkingSpaceSnapshot toSnapshot() {
         return new ParkingSpaceSnapshot(spaceId, floorNumber, spaceNumber, currentState);
     }
+
+    //Only for Persistence layer usage
+    public static ParkingSpace restore(
+        int spaceId,
+        int floorNumber,
+        int spaceNumber,
+        boolean isOccupied
+    ) {
+        ParkingSpace space = new ParkingSpace(spaceId, floorNumber, spaceNumber);
+
+        if(isOccupied) space.allocate();
+
+        return space;
+    }
 }

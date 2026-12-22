@@ -45,7 +45,7 @@ public interface ParkingSpaceRepository extends
 
         @Query("""
                 SELECT ps.floorNumber AS floorNumber,
-                        COUNT(ps) AS spaceCounts
+                        COUNT(ps) AS spaceCount
                 FROM ParkingSpaceEntity ps
                 WHERE ps.id.lotId = :lotId
                 GROUP BY ps.floorNumber

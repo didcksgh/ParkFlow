@@ -232,6 +232,44 @@ public class ParkingService {
         return ParkingRecordMapper.toSnapshot(session);
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public ParkingSpaceSnapshot reaassignParkingSpace(
+        int lotId,
+        long sessionId
+    ) {
+        requireLockedLot(lotId);
+        ParkingSessionEntity session = requireSessionEntity(lotId, sessionId);
+
+        if(!session.isActive()) {
+            throw new ParkingException(
+                ParkingFailure.SESSION_ALREADY_CLOSED, 
+                "Vehicle already exited."
+            );
+        }
+
+        List<ParkingSpaceEntity> availableSpaces = parkingSpaceRepo
+            .findAvailableSpacesByLotId(
+                lotId, 
+                PageRequest.of(0, 1)
+            );
+
+        if(availableSpaces.isEmpty()) {
+            throw new ParkingException(
+                ParkingFailure.LOT_FULL, 
+                "No alternative parking space is available."
+            );
+        }
+        ParkingSpaceEntity newSpace = availableSpaces.getFirst();
+        session.reassignParkingSpace(newSpace);
+
+        return new ParkingSpaceSnapshot(
+            newSpace.getId().getSpaceId(),
+            newSpace.getFloorNumber(),
+            newSpace.getSpaceNumber(),
+            ParkingSpaceState.OCCUPIED
+        );
+    }
+
     @Transactional(
         readOnly = true,
         isolation = Isolation.REPEATABLE_READ

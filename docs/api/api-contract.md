@@ -1,15 +1,15 @@
 # ParkFlow V3 — REST API Contract
 
-**Status:** V3 design specification — Phase 2 implementation reviewed; build and tests pending  
+**Status:** V3 server implemented and verified through Phase 5; administrator CLI and Docker verification pending\
 **Version:** V3 — Parking Space Allocation & Management  
 **Tracking issue:** [#10 — Define Requirements and API Contract](https://github.com/didcksgh/ParkFlow/issues/10)  
-**Current implementation issue:** [#11 — Implement Parking Space Allocation](https://github.com/didcksgh/ParkFlow/issues/11)  
+**Latest completed implementation issue:** [#14 — Administrative Operations and Authentication](https://github.com/didcksgh/ParkFlow/issues/14)\
 **Base URL (local development):** `http://localhost:8080`  
 **Media type:** `application/json` for requests and responses with JSON bodies
 
-> This document defines intended V3 behavior, including the revised assignment response shape and error handling agreed during Phase 2. It is not a claim that V3 has been implemented or tested in full. The V2 contract remains available in `docs/api/api-contract.md` at Git tag `v2.0.0`.
+> This document specifies the V3 REST API and the remaining client/runtime acceptance targets. The V2 contract remains available in `docs/api/api-contract.md` at Git tag `v2.0.0`.
 >
-> **Phase 2 implementation boundary:** The in-memory allocation workflow, DTO mapping, REST/client integration and public CLI changes have been reviewed at source level; build and runtime verification remain pending. Restart durability, database transaction/concurrency guarantees, administrator authentication and administrative mutations are later-phase requirements. The detailed availability GET endpoints are not yet protected by admin-key validation; do not expose the interim implementation to untrusted users or networks.
+> **Phase 5 implementation boundary (2026-12-23):** All 11 server endpoints, MySQL persistence, transaction/concurrency control and administrator authentication are implemented. Local `./mvnw clean verify` passed 373 tests (including 60 MySQL-backed integration tests), with zero failures, errors or skips, and produced an executable Spring Boot JAR. Administrator client/CLI workflows (Phase 6), Docker deployment (Phase 7) and final delivery verification (Phase 8) remain pending. This is a trusted-local-environment prototype, not a production security claim.
 
 ## 1. Problem definition and objective
 
@@ -62,12 +62,12 @@ The objective is to reduce unnecessary parking-space searches while maintaining 
 | --- | --- | --- |
 | `lot_id` | `int` | Positive; only lot 1 is configured initially. |
 | `session_id` | `long` | Positive; server-generated; unique within a lot; never reused after hard deletion or restart. |
-| `space_id` | `int` | Positive; independent surrogate identifier; stable across restarts. |
+| `space_id` | `int` | Positive; surrogate identifier unique within a lot; stable across restarts. |
 | `floor_number` | `int` | Positive; identifies a floor within a lot. |
 | `space_number` | `int` | Positive; identifies a space within a floor. |
 | `plate_number` | `String` | Validated according to the existing V2 license plate rules. |
 
-A session is identified by `(lot_id, session_id)`. A physical space has both a surrogate identifier (`space_id`, intended database primary key) and a unique business location `(lot_id, floor_number, space_number)`. The location tuple must be unique even when distinct surrogate IDs exist. The physical schema, foreign keys and ID generation strategy are finalized in Phase 3.
+A session is identified by `(lot_id, session_id)`. A physical space is identified by the composite primary key `(lot_id, space_id)` and has a unique business location `(lot_id, floor_number, space_number)`. Floors use `(lot_id, floor_number)`. Foreign keys enforce same-lot references. The durable `parking_lot.next_session_id` counter is incremented within the entry transaction and is not decremented on deletion.
 
 The CLI derives a display label such as `B2-03` from `floor_number` and `space_number`. The API does not return a formatted label, and the client must not derive location from `space_id`.
 
@@ -84,7 +84,7 @@ The CLI derives a display label such as `B2-03` from `floor_number` and `space_n
 
 ## 4. Business invariants
 
-The following are required observable guarantees. Specific database mechanisms are deferred to Phases 3–4.
+The following are required observable guarantees. Phases 3–5 implement them using MySQL constraints, transactional service methods and server-side authentication.
 
 | ID | Invariant |
 | --- | --- |
@@ -107,7 +107,7 @@ The following are required observable guarantees. Specific database mechanisms a
 | INV-17 | Completed sessions retain their last assigned space; historical references do not occupy a space. |
 | INV-18 | Session IDs are not reused, including after hard deletion. |
 
-The logical state of a space is `OCCUPIED` if and only if an active session owns its assignment; otherwise it is `AVAILABLE`. The schema may store or derive this state, but must preserve this invariant without conflicting authoritative representations.
+The logical state of a space is `OCCUPIED` if and only if an active session owns its assignment; otherwise it is `AVAILABLE`. The implementation derives this state from `parking_session.exit_time IS NULL`; there is no independently stored mutable space-state column.
 
 ### 4.1 Allocation policy
 
@@ -118,7 +118,7 @@ On entry, the server validates the lot and plate, rejects an existing active ses
 
 For the initial configuration, B1-01 has the highest priority and B3-15 the lowest. A space is eligible only when available in the requested lot. If no eligible space exists, the entry fails without creating a session.
 
-The same policy is reused for administrative automatic reallocation, excluding the currently assigned space. Selection and state changes are protected from concurrent entry, exit, correction, reallocation and deletion. The server returns successful mutation responses only after successful persistence/commit. Exact locking, isolation and retry behavior for database contention are implementation decisions in Phase 4; a transaction alone is not sufficient to prevent races.
+The same policy is reused for administrative automatic reallocation, excluding the currently assigned space (which is already occupied by the active session). The repository selects the first available space in floor/space order using a `NOT EXISTS` active-session query. Selection and mutations use the common lot lock described in Section 4.3. Successful mutation responses are returned after the service transaction commits.
 
 ### 4.2 State transitions
 
@@ -133,9 +133,20 @@ The same policy is reused for administrative automatic reallocation, excluding t
 
 All listed changes in a mutation are atomic. There is no independent public API that sets a space's state directly.
 
+### 4.3 Persistence and transaction policy
+
+- MySQL 8.4 / InnoDB, initialized by Flyway, is the authoritative store. Hibernate validates the schema rather than creating or updating it.
+- Active plate and space uniqueness are enforced by virtual generated columns `active_plate_number` and `active_space_id`, with unique constraints scoped to `lot_id`. Completed sessions produce NULL values in these columns, permitting historical reuse.
+- Composite foreign keys enforce valid lot/floor/space relationships. CHECK constraints enforce positive identifiers, plate length, nonnegative fees, exit chronology and consistent exit/fee nullability. Full plate-format validation is enforced in the application, not by the database length constraint alone.
+- All five mutations (entry, exit, plate correction, reallocation and deletion) use `READ_COMMITTED` and acquire a `PESSIMISTIC_WRITE` lock on the requested `parking_lot` row before reading or changing parking state. This serializes those application writes per lot; pure input validation may run first.
+- Read-only parking queries use `REPEATABLE_READ` for consistency within an individual service transaction. Separate requests need not share a snapshot.
+- Hibernate/JDBC timestamps use UTC; session timestamps are stored as `TIMESTAMP(6)`.
+- The configured InnoDB row-lock wait timeout is 5 seconds per connection. It is not a total HTTP request deadline. Handled pessimistic-lock failures return `503 PARKING_LOT_BUSY` (Section 9.2); the server does not automatically replay the mutation.
+
+
 ## 5. Endpoint catalog
 
-Public means no admin key is required by this prototype, not that the application is intended for Internet exposure. Admin means a valid admin key is required for every request, including read-only detailed availability queries. Public entry, session and history responses expose only `floor_number` and `space_number` as assignment information, directly on their response DTOs. They do not expose `space_id` or `current_state`. Detailed availability reads and administrative mutations remain protected in the target V3 contract.
+Public means no admin key is required by this prototype, not that the application is intended for Internet exposure. Admin means a valid admin key is required on every request. Public entry, session and history responses expose only `floor_number` and `space_number` as assignment information, directly on their response DTOs. They do not expose `space_id` or `current_state`. Detailed availability reads and administrative mutations are protected by the server (Section 8).
 
 | Method | Endpoint | Success | Access |
 | --- | --- | --- | --- |
@@ -149,7 +160,7 @@ Public means no admin key is required by this prototype, not that the applicatio
 | PATCH | `/lots/{lot_id}/parking_sessions/{session_id}` | 200 | Admin |
 | POST | `/lots/{lot_id}/parking_sessions/{session_id}/reallocate` | 200 | Admin |
 | DELETE | `/lots/{lot_id}/parking_sessions/{session_id}` | 204 | Admin |
-| GET | `/admin/auth/verify` | 204 | Admin key |
+| GET | `/admin/auth/verify` | 204 | Admin |
 
 All paths containing `lot_id`, `session_id` or `floor_number` require the corresponding positive integer path parameter. Endpoints without a documented request body require none. Admin requests use `Authorization: Bearer <admin_key>` (Section 8).
 
@@ -218,6 +229,7 @@ No request body or query parameters.
 | 404 | `PARKING_LOT_NOT_FOUND` | Lot does not exist. |
 | 409 | `VEHICLE_ALREADY_PARKED` | Plate already has an active session. |
 | 409 | `PARKING_LOT_FULL` | No available space. |
+| 503 | `PARKING_LOT_BUSY` | Handled database lock failure or lock wait timeout. |
 
 ### 6.3 Complete parking session (vehicle exit)
 
@@ -255,6 +267,7 @@ No request body or query parameters.
 | 404 | `PARKING_LOT_NOT_FOUND` | Lot does not exist. |
 | 404 | `PARKING_SESSION_NOT_FOUND` | No history exists for the plate. |
 | 409 | `PARKING_SESSION_ALREADY_EXITED` | History exists but no active session exists. |
+| 503 | `PARKING_LOT_BUSY` | Handled database lock failure or lock wait timeout. |
 
 ### 6.4 Get one parking session
 
@@ -315,21 +328,21 @@ Required query parameter: `plate_number` (`String`, V2 plate validation applies)
 ```json
 [
   {
-    "session_id": 101,
-    "plate_number": "123가4567",
-    "entry_time": "2026-12-12T09:00:00Z",
-    "exit_time": "2026-12-12T10:00:00Z",
-    "parking_fee_krw": 3000,
-    "floor_number": 1,
-    "space_number": 3
-  },
-  {
     "session_id": 130,
     "plate_number": "123가4567",
     "entry_time": "2026-12-14T00:00:00Z",
     "exit_time": null,
     "parking_fee_krw": null,
     "floor_number": 2,
+    "space_number": 3
+  },
+  {
+    "session_id": 101,
+    "plate_number": "123가4567",
+    "entry_time": "2026-12-12T09:00:00Z",
+    "exit_time": "2026-12-12T10:00:00Z",
+    "parking_fee_krw": 3000,
+    "floor_number": 1,
     "space_number": 3
   }
 ]
@@ -341,7 +354,7 @@ If no sessions match, return `200 OK` with `[]`.
 - Hard-deleted sessions do not appear in results.
 - Every session contains its current or last assigned location through the top-level `floor_number` and `space_number` fields; intermediate reallocation history is not stored.
 - As with individual session lookup, neither `space_id` nor `current_state` is returned. Session activity is determined by `exit_time`.
-- Result order remains unspecified, as in V2. Clients must not assume that the last array item is the latest visit.
+- Results are ordered by `entry_time` descending, then `session_id` descending for ties. The first item is the latest entry in the returned history; determine active status using `exit_time`.
 - No per-plate retention cap or pagination is introduced in V3.
 
 | HTTP status | Error code | Condition |
@@ -351,7 +364,7 @@ If no sessions match, return `200 OK` with `[]`.
 
 ## 7. Administrative API specifications
 
-Every request in this section, including detailed availability reads, requires a valid `Authorization: Bearer <admin_key>` header. Successful authentication at menu entry does not authorize future requests by itself. Protected read responses use `Cache-Control: no-store`; invalid credentials return `401 ADMIN_KEY_INVALID` with `WWW-Authenticate: Bearer` and no protected data.
+Every request in this section, including detailed availability reads, requires a valid `Authorization: Bearer <admin_key>` header. Successful authentication at menu entry does not authorize future requests by itself. Protected responses use `Cache-Control: no-store`; invalid credentials return `401 ADMIN_KEY_INVALID` with `WWW-Authenticate: Bearer` and no protected data. Authentication runs before the controller, including request-body validation.
 
 ### 7.1 Get floor availability summaries
 
@@ -489,6 +502,7 @@ Example excerpt for floor 2 (the actual response contains all configured spaces 
 | 404 | `PARKING_LOT_NOT_FOUND` | Lot does not exist. |
 | 404 | `PARKING_SESSION_NOT_FOUND` | Session does not exist. |
 | 409 | `VEHICLE_ALREADY_PARKED` | Active target session would conflict with another active session's plate. |
+| 503 | `PARKING_LOT_BUSY` | Handled database lock failure or lock wait timeout. |
 
 ### 7.4 Automatically reallocate a parking space
 
@@ -524,6 +538,7 @@ No request body or query parameters. The administrator does not choose the targe
 | 404 | `PARKING_SESSION_NOT_FOUND` | Session does not exist. |
 | 409 | `PARKING_SESSION_ALREADY_EXITED` | Session is completed. |
 | 409 | `PARKING_LOT_FULL` | No alternative available space under the V3 two-state model. |
+| 503 | `PARKING_LOT_BUSY` | Handled database lock failure or lock wait timeout. |
 
 ### 7.5 Delete a parking session
 
@@ -547,6 +562,7 @@ No request body or query parameters.
 | 401 | `ADMIN_KEY_INVALID` | Missing or invalid credentials. |
 | 404 | `PARKING_LOT_NOT_FOUND` | Lot does not exist. |
 | 404 | `PARKING_SESSION_NOT_FOUND` | Session does not exist. |
+| 503 | `PARKING_LOT_BUSY` | Handled database lock failure or lock wait timeout. |
 
 ## 8. Administrator authentication
 
@@ -590,11 +606,12 @@ This endpoint checks the supplied shared secret against the server-configured ke
 ### 8.2 Security rules
 
 - Configure the shared secret through server environment variable `ADMIN_KEY`; do not commit a real key or provide an insecure default.
-- A missing or blank server key must fail closed: administrative access is denied (or server startup fails). The precise startup policy is an implementation decision.
+- `parkflow.admin.key=${ADMIN_KEY:}` maps the environment variable into Spring configuration. A missing, empty or whitespace-only configured key causes startup to fail (fail-fast); the server does not start with administrative access disabled.
 - The CLI sends the secret using `Authorization: Bearer <admin_key>` for menu verification and every administrative request, including floor summaries, individual-space listings, refreshes of those views and a DELETE retry.
-- All protected endpoints validate the header independently on the server. Invalid credentials must be rejected before returning any protected availability data or performing any administrative mutation, with `401 ADMIN_KEY_INVALID` and `WWW-Authenticate: Bearer`.
+- `AdminWebConfig` registers `AdminKeyInterceptor` on `/lots/**` and `/admin/**`. The interceptor matches the HTTP method and Spring MVC's best-matching route pattern against the five public operations in Section 5. All other requests handled by the interceptor require authentication; a missing matching pattern is not public. This is default-deny within the configured interceptor scope, not global application-wide authorization.
+- All protected endpoints validate the header independently before controller execution. Invalid credentials return `401 ADMIN_KEY_INVALID` and `WWW-Authenticate: Bearer` before protected data is returned or mutations run. The Bearer scheme is case-insensitive; the supplied key is compared exactly using `MessageDigest.isEqual()` on UTF-8 bytes.
 - Keep the key only for the current CLI admin-menu interaction, discard its reference on exit, and do not write it to URLs, output, logs, source code or persistent client configuration. Discarding a Java reference does not guarantee secure memory erasure.
-- Authentication verification and administrator-only availability responses are not cacheable (`Cache-Control: no-store`), including authentication failures on those endpoints.
+- All protected responses passing through the interceptor include `Cache-Control: no-store`, including verification, administrative reads, mutation responses and authentication failures. Public endpoints do not require a key, even when an invalid key is supplied.
 - Bearer syntax here carries a static shared secret; this is not OAuth 2.0, JWT or a user identity system.
 - HTTP does not protect credentials in transit. Use only a trusted local environment. Production deployment requires HTTPS, stronger authentication, access controls and further security review.
 
@@ -643,6 +660,7 @@ HTTP status is conveyed by the response status line. The client branches on HTTP
 | 409 Conflict | `PARKING_LOT_FULL` | No available space for entry or automatic reallocation. |
 | 409 Conflict | `PARKING_SESSION_ALREADY_EXITED` | Exit with only completed history, or reallocation of a completed session. |
 | 500 Internal Server Error | `INTERNAL_SERVER_ERROR` | Unexpected internal state error handled by the application. |
+| 503 Service Unavailable | `PARKING_LOT_BUSY` | Handled pessimistic-lock failure or lock wait timeout. |
 
 An unexpected `IllegalStateException` handled by `GlobalExceptionHandler` returns **500 Internal Server Error** with a generic response:
 
@@ -653,11 +671,24 @@ An unexpected `IllegalStateException` handled by `GlobalExceptionHandler` return
 }
 ```
 
-The server logs the exception and stack trace at ERROR level rather than exposing internal exception details to the client. This handler does not by itself roll back domain changes; atomicity and transaction guarantees remain subject to the appropriate implementation phase.
+The server logs the exception and stack trace at ERROR level rather than exposing internal exception details to the client. Transaction rollback is governed by the service transaction, not by the HTTP exception handler.
 
-Malformed JSON, invalid path parameter types/ranges, unsupported media types and other unexpected database/server failures must not be misrepresented as successful operations. Standard HTTP 4xx/5xx responses apply as appropriate. The eight existing application/business error codes remain unchanged, with the additional internal-error code above. Exact additional common error codes, validation precedence for multiple simultaneous invalid inputs and contention-error mappings are deferred to implementation. Unexpected failures must not expose credentials, stack traces or database internals to clients. Not every HTTP error is guaranteed to use `ErrorResponse`; see Section 10.1.
+Handled pessimistic-lock failures return **503 Service Unavailable**:
+
+```json
+{
+  "error_code": "PARKING_LOT_BUSY",
+  "msg": "Parking lot is temporarily busy. Check the current state before retrying."
+}
+```
+
+The handler maps Spring `PessimisticLockingFailureException`, Hibernate `PessimisticEntityLockException` and Jakarta Persistence `LockTimeoutException` to this response. It logs the failure at WARN level. This is not a catch-all for all database failures; clients should inspect the current state before manually retrying a mutation.
+
+Malformed JSON, invalid path parameter types/ranges, unsupported media types and other unexpected database/server failures must not be misrepresented as successful operations. Standard HTTP 4xx/5xx responses apply as appropriate; not every HTTP error is guaranteed to use `ErrorResponse` (Section 10.1). Unexpected failures must not expose credentials, stack traces or database internals to clients.
 
 ## 10. Client network failure and retry policy
+
+The administrator client recovery flows below remain Phase 6 requirements; the implemented server does not perform client-side replay or recovery.
 
 ### 10.1 General rules
 
@@ -667,7 +698,7 @@ Malformed JSON, invalid path parameter types/ranges, unsupported media types and
 - This fallback covers error responses; successful-response deserialization failures require separate handling and are not covered by this rule.
 - A transport failure does not establish whether the server received, committed or rejected the request.
 - A successful follow-up GET describes the current state, not proof of the original mutation's outcome. The original request might still be in flight or another operation might have intervened.
-- Do not implement unbounded retries or automatically replay arbitrary state-changing operations.
+- Do not implement unbounded retries or automatically replay arbitrary state-changing operations. A received `503 PARKING_LOT_BUSY` is a definitive HTTP error, not an ambiguous transport failure; report it and check current state before an explicit retry.
 - Read-only GET requests are safe to issue again. Apart from the explicit recovery flows below, general retry automation is not required in V3.
 - If execution is interrupted (`InterruptedException`), preserve the Java thread interruption status and stop the current workflow rather than automatically retrying.
 - Recovery reads should obtain current server data rather than a stale cached response.
@@ -712,6 +743,8 @@ The safety of retrying depends on the same stable resource identity, including t
 | Session DELETE | Yes | One GET; one conditional DELETE replay |
 
 ## 11. CLI interaction contract
+
+The administrator menu, authenticated client requests and bounded recovery flows in this section are the intended Phase 6 CLI contract, not a claim that they are implemented as of Phase 5.
 
 ### 11.1 Main menu
 
@@ -761,7 +794,7 @@ Prompt for the admin key and call the verification endpoint before entering the 
 | Vehicle entry | Same endpoint, request, success status and Location header; adds required top-level `floor_number` and `space_number` fields. |
 | Vehicle exit | Same endpoint and request/response shape; releases individual assignment internally. |
 | Session lookup | Same endpoint; adds required top-level `floor_number` and `space_number` fields. |
-| Vehicle history | Same endpoint/query; session array elements add required top-level `floor_number` and `space_number` fields; ordering remains unspecified. |
+| Vehicle history | Same endpoint/query; session array elements add required top-level `floor_number` and `space_number` fields; V3 orders results by entry time descending, then session ID descending. |
 
 The six new endpoints are administrator-only floor summaries, administrator-only floor space listing, plate correction, automatic reallocation, session deletion and admin key verification. The public lot summary remains accessible without a key; the V2 client had no detailed availability endpoints. Existing success codes, fee policy, plate validation and documented business error semantics are preserved where applicable.
 
@@ -772,14 +805,13 @@ The additional response fields are additive for tolerant JSON clients. Strict V2
 ```mermaid
 flowchart TD
     CLI[ConsoleController] --> Client[ParkingApiClient]
-    Client -->|HTTP / JSON| REST[REST Controllers]
-    REST --> Auth[Admin Key Validation]
-    Auth --> Service[Parking Service]
-    REST -->|Public Operations| Service
-    Service --> Policy[Allocation Policy]
+    Client -->|HTTP / JSON| Auth[AdminKeyInterceptor]
+    Auth -->|Public or valid key| REST[REST Controllers]
+    Auth -->|Invalid credentials| Denied[401 Unauthorized]
+    REST --> Service[ParkingService]
     Service --> Domain[Session and Space Domain Rules]
-    Service --> Repo[Persistence Layer / JPA Repositories]
-    Repo --> DB[(MySQL)]
+    Service --> Repo[JPA Repositories / allocation query]
+    Repo --> DB[(MySQL 8.4)]
 ```
 
 This is a conceptual dependency diagram, not a prescription for class names or ORM mappings.
@@ -789,17 +821,21 @@ This is a conceptual dependency diagram, not a prescription for class names or O
 | CLI | Input, navigation, display labels, bounded recovery and administrative interaction. |
 | API client | HTTP request construction, headers, serialization/deserialization and transport/error translation. |
 | REST controllers / error handling | Endpoint mapping, request validation, DTO mapping and consistent HTTP responses. |
-| Admin key validation | Server-side shared secret verification for protected operations. |
+| Admin key validation | Method/route public allowlist and shared-secret verification before controller execution. |
 | Parking service | Coordinate use cases, business checks and transaction boundaries. |
-| Allocation policy | Determine priority among eligible spaces; independent of presentation and replaceable in future versions. |
+| Allocation policy | Repository query selects the highest-priority eligible space in floor/space order; the service coordinates it under the lot lock. |
 | Domain | Define session and space rules and valid transitions. |
 | Persistence layer / MySQL | Durable resource identity, storage, constraints and concurrency protection. |
 
-All authoritative allocation and mutation logic lives on the server. The CLI never independently implements allocation decisions. The exact domain/persistence mapping, locking strategy, schema initialization/migration and transaction isolation are determined in their respective implementation phases.
+All authoritative allocation and mutation logic lives on the server. The CLI never independently implements allocation decisions. Flyway manages the schema and initialization, JPA manages persistence, and Section 4.3 describes the implemented lock and isolation policy.
 
 ## 14. Verification and acceptance criteria
 
-Phase 1 is complete when this contract documents the agreed scope, assumptions, invariants, API behavior, DTOs, errors, authentication and V2 compatibility and is reviewed/merged. The following scenarios are acceptance targets for subsequent phases, not current test results.
+Phase 1 established this contract; Phases 2–5 implemented the server and its persistence, transaction and administrator features.
+
+**Verified on 2026-12-23:** Local `./mvnw clean verify` completed successfully: 373 tests, zero failures, zero errors and zero skipped. This includes 60 MySQL-backed integration tests, 74 REST controller tests, 55 service tests and 22 session-entity tests, among other tests. The build produced an executable Spring Boot JAR. These are observed test counts, not a code-coverage percentage or proof of correctness under every workload.
+
+The table below retains acceptance criteria across V3. Server-side behavior has been tested through Phase 5, including constraint enforcement, restart persistence, rollback, concurrent writes, lock timeouts and protected requests. Administrator CLI recovery/navigation, Docker volume recreation and final delivery verification remain pending; the table is not a claim that every listed scenario has already been executed.
 
 | Scenario | Expected result |
 | --- | --- |
@@ -812,7 +848,7 @@ Phase 1 is complete when this contract documents the agreed scope, assumptions, 
 | Historical session queried after its space is reassigned | Last assigned floor/space is retained; neither space ID nor current state is exposed; the historical session remains completed. |
 | Entry, session lookup and history response shape | Top-level `floor_number` and `space_number` present; no nested assignment object, space ID or current state. |
 | Driver CLI assignment display | Entry, session lookup and history use labels such as B2-03; numbers greater than 99 are not truncated. |
-| Existing empty floor / nonexistent floor | Empty floor returns 200 and `[]`; nonexistent floor returns 404 `PARKING_FLOOR_NOT_FOUND` (with valid credentials once authentication is implemented). |
+| Existing empty floor / nonexistent floor | Empty floor returns 200 and `[]`; nonexistent floor returns 404 `PARKING_FLOOR_NOT_FOUND` with valid credentials. |
 | Handled internal state error | 500 `INTERNAL_SERVER_ERROR`; generic client message; exception and stack trace recorded in server log. |
 | HTTP error with valid ErrorResponse | API client preserves the original status, error code and message, including a documented 500 response. |
 | HTTP error with malformed, empty or invalid ErrorResponse | API client returns `UNEXPECTED_HTTP_RESPONSE` with the original status. |
@@ -835,6 +871,8 @@ Phase 1 is complete when this contract documents the agreed scope, assumptions, 
 | Independent availability queries | Each response internally consistent; cross-request changes permitted. |
 | Ambiguous reallocation transport failure | One recovery GET; no automatic POST replay. |
 | Ambiguous deletion transport failure | One recovery GET; at most one conditional DELETE replay. |
+| Missing or blank configured admin key | Startup fails; no insecure default is used. |
+| Handled lock timeout | 503 `PARKING_LOT_BUSY`; the rejected transaction does not change committed parking state. |
 | Docker Compose recreation with volume retained | Parking data remains available. |
 
 ### 14.1 Phase mapping
@@ -855,7 +893,7 @@ Phase 1 is complete when this contract documents the agreed scope, assumptions, 
 - Logical assignments do not verify physical occupancy. Physical barriers, vehicle detection and compliance are assumptions, not delivered capabilities.
 - Floor/space priority is a simple heuristic. Actual distance-based, graph-based or congestion-aware allocation requires more detailed facility data and evaluation. The policy does not establish a globally optimal parking or traffic solution.
 - The prototype is not a payment or production parking-control system. Public session/plate-history endpoints expose vehicle-related data; production deployments would need privacy and access-control policies.
-- Shared-key authentication has no per-administrator identity or audit trail. Hard-deleted session history cannot be restored through the application.
+- Shared-key authentication has no per-administrator identity or audit trail. Hard-deleted session history cannot be restored through the application. The MVC interceptor protects only its configured route namespaces; it is not a substitute for a production security filter chain. Public endpoints expose vehicle-related information and do not authenticate individual drivers.
 - The application preserves all retained visits and only the latest space assignment per visit. Future retention/archival and pagination policies should be driven by actual operational and privacy requirements rather than an arbitrary per-plate record cap.
 - Consider `OUT_OF_SERVICE` in V4, including state transition rules, assignment eligibility, summary invariants and corresponding API changes.
 - Consider stronger authentication/TLS, audit logs, soft deletion, idempotency keys, aggregate snapshots and live updates in later versions when justified.

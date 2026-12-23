@@ -1,10 +1,12 @@
 package com.parkflow.cli;
 
+import java.io.Console;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.List;
 import java.util.NoSuchElementException;
@@ -30,13 +32,35 @@ public class ConsoleController {
     private final ParkingApiClient apiClient;
     private final int lotId;
     private final Scanner scanner;
+    private final Console console;
     private final PrintStream out;
 
-    public ConsoleController(ParkingApiClient apiClient, int lotId, Scanner scanner, PrintStream out) {
+    public ConsoleController(
+    ParkingApiClient apiClient,
+    int lotId,
+    Scanner scanner,
+    PrintStream out
+    ) {
         this.apiClient = apiClient;
         this.lotId = lotId;
         this.scanner = scanner;
         this.out = out;
+        console = null;
+        
+    }
+
+    private ConsoleController(
+        ParkingApiClient apiClient,
+        int lotId,
+        Scanner scanner,
+        PrintStream out,
+        Console console
+    ) {
+        this.apiClient = apiClient;
+        this.lotId = lotId;
+        this.scanner = scanner;
+        this.out = out;
+        this.console = console;
     }
     public static void main(String[] args) {
         HttpClient httpClient = HttpClient.newBuilder()
@@ -50,11 +74,62 @@ public class ConsoleController {
         String baseUrl = args.length > 0 ? args[0] : "http://localhost:8080";
 
         URI baseUri = URI.create(baseUrl);
+        Console console = System.console();
 
         ConsoleController controller = new ConsoleController(
-            new ParkingApiClient(httpClient, mapper, baseUri), 1, new Scanner(System.in), System.out);
+            new ParkingApiClient(httpClient, mapper, baseUri), 
+            1, 
+            console == null ? new Scanner(System.in) : null,
+            System.out,
+            console
+        );
         controller.run();
                
+    }
+
+    private String readLine() {
+        if(console == null) {
+            return scanner.nextLine();
+        }
+
+        String input = console.readLine();
+
+        if(input == null) {
+            throw new NoSuchElementException(
+                "Input closed."
+            );
+        }
+
+        return input;
+    }
+
+    private String readAdminKey() {
+        if(console == null) {
+            out.println(
+                "WARNING: Admin key input cannot be hidden."
+            );
+        }
+
+        out.print("Enter Admin Key: ");
+        out.flush();
+
+        if(console == null) {
+            return readLine();
+        }
+
+        char[] password = console.readPassword();
+
+        if(password == null) {
+            throw new NoSuchElementException(
+                "input closed."
+            );
+        }
+
+        try{
+            return new String(password);
+        } finally {
+            Arrays.fill(password, '\0');
+        }
     }
 
     public void run() {
@@ -63,7 +138,7 @@ public class ConsoleController {
         while(isRun) {
             printMenu();
             try {
-                String option = scanner.nextLine();
+                String option = readLine();
                 switch(option) {
                 case "1":{
                     out.println("Selected: View Available Parking Space");
@@ -77,7 +152,7 @@ public class ConsoleController {
                     out.println("Selected: Enter Vehicle");
 
                     out.print("Enter Plate Number: ");
-                    String plateNumber = scanner.nextLine();
+                    String plateNumber = readLine();
 
                     VehicleEntryResponse response = apiClient.enterVehicle(lotId, new VehicleEntryRequest(plateNumber));
                      printEntryResponse(response);
@@ -90,7 +165,7 @@ public class ConsoleController {
                     out.println("Selected: Exit Vehicle");
 
                     out.print("Enter Plate Number: ");
-                    String plateNumber = scanner.nextLine();
+                    String plateNumber = readLine();
 
                     
                     VehicleExitResponse response = apiClient.exitVehicle(lotId, new VehicleExitRequest(plateNumber));
@@ -102,7 +177,7 @@ public class ConsoleController {
                     out.println("Selected: Search Parking Session");
 
                     out.print("Enter Session ID: ");
-                    String input = scanner.nextLine();
+                    String input = readLine();
                     
                     long sessionId = Long.parseLong(input);
                     ParkingSessionResponse response = apiClient.getParkingSession(lotId, sessionId);
@@ -115,7 +190,7 @@ public class ConsoleController {
                     out.println("Selected: View Vehicle Parking History");
 
                     out.print("Enter Plate Number: ");
-                    String plateNumber = scanner.nextLine();
+                    String plateNumber = readLine();
 
                     List<ParkingSessionResponse> result = apiClient.getParkingHistory(lotId, plateNumber);
                     printParkingHistory(result);
@@ -163,14 +238,18 @@ public class ConsoleController {
         throws ParkingApiException, IOException, InterruptedException {
         
         out.print("Enter Admin Key: ");
-        String adminKey = scanner.nextLine();
+        String adminKey = readAdminKey();
 
         if(adminKey.isBlank()) {
             out.println("Admin key must not be blank.");
             return;
         }
-
-        apiClient.verifyAdminKey(adminKey);
+        try {
+            apiClient.verifyAdminKey(adminKey);
+        } catch(IllegalArgumentException e) {
+            out.println("Invalid admin key or request format.");
+            return;
+        }
 
         out.println("Admin authentication successful.");
 
@@ -179,7 +258,7 @@ public class ConsoleController {
 
     private long readSessionId() {
         out.print("Enter Session ID: ");
-        String input = scanner.nextLine();
+        String input = readLine();
 
         long sessionId = Long.parseLong(input);
 
@@ -193,12 +272,12 @@ public class ConsoleController {
     }
 
     private void runAdminMenu(String adminKey) 
-        throws ParkingApiException, IOException, InterruptedException
+        throws InterruptedException
     {
         while(true) {
             printAdminMenu();
             try{
-                String option = scanner.nextLine();
+                String option = readLine();
 
                 switch(option) {
                     case "1": {
@@ -209,7 +288,7 @@ public class ConsoleController {
 
                     case "2": {
                         out.println("Selected: Update License Plate");
-                        UpdateLicensePlate(adminKey);
+                        updateLicensePlate(adminKey);
                         break;
                     }
 
@@ -273,7 +352,7 @@ public class ConsoleController {
             out.println("Enter Floor Number: " );
             out.println("0. Return to Admin Menu");
 
-            String input = scanner.nextLine();
+            String input = readLine();
 
             int floorNumber;
 
@@ -316,7 +395,7 @@ public class ConsoleController {
                 out.println("1. Refresh Floor Availability");
                 out.println("0. Return to Floor Selection");
 
-                String option = scanner.nextLine();
+                String option = readLine();
 
                 if("0".equals(option)) {
                     return;
@@ -332,14 +411,14 @@ public class ConsoleController {
         
     }
 
-    private void UpdateLicensePlate(String adminKey) 
+    private void updateLicensePlate(String adminKey) 
         throws ParkingApiException, IOException, InterruptedException
     {
         
         long sessionId = readSessionId();
 
         out.print("Enter New Plate Number: ");
-        String newPlateNumber = scanner.nextLine();
+        String newPlateNumber = readLine();
 
         UpdateLicensePlateRequest request = 
             new UpdateLicensePlateRequest(newPlateNumber);
@@ -409,7 +488,7 @@ public class ConsoleController {
             return;
 
         }
-        out.println("Parking space reallocate successfully");
+        out.println("Parking space reallocated successfully.");
 
         out.println(
             "New Assigned Parking Space: " 
@@ -434,7 +513,7 @@ public class ConsoleController {
     }
 
     private void recoverDeletion(long sessionId, String adminKey)
-        throws ParkingApiException, IOException, InterruptedException 
+        throws ParkingApiException, InterruptedException 
     {
         try{
             apiClient.getParkingSession(lotId, sessionId);
@@ -495,7 +574,7 @@ public class ConsoleController {
         );
 
         out.print("Type YES to confirm deletion: ");
-        String input = scanner.nextLine();
+        String input = readLine();
 
         if(!input.toUpperCase().equals("YES")) {
             out.println("Session deletion cancelled.");

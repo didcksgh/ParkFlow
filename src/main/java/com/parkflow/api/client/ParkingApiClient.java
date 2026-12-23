@@ -15,6 +15,7 @@ import com.parkflow.api.dto.FloorSummaryResponse;
 import com.parkflow.api.dto.ParkingSessionResponse;
 import com.parkflow.api.dto.ParkingSpaceResponse;
 import com.parkflow.api.dto.SpaceSummaryResponse;
+import com.parkflow.api.dto.UpdateLicensePlateRequest;
 import com.parkflow.api.dto.VehicleEntryRequest;
 import com.parkflow.api.dto.VehicleEntryResponse;
 import com.parkflow.api.dto.VehicleExitRequest;
@@ -61,6 +62,38 @@ public class ParkingApiClient {
             "UNEXPECTED_HTTP_RESPONSE",
             "Unexpected http response: " + status
         );     
+    }
+
+    private HttpRequest.Builder adminRequestBuilder(
+        String path,
+        String adminKey
+    ) {
+        return HttpRequest.newBuilder()
+            .uri(baseUri.resolve(path))
+            .header("Authorization", "Bearer " + adminKey)
+            .timeout(REQUEST_TIMEOUT);
+        
+    }
+
+    public void verifyAdminKey(String adminKey) 
+    throws ParkingApiException,IOException,InterruptedException{
+        HttpRequest request = adminRequestBuilder(
+            "/admin/auth/verify", 
+            adminKey
+            )
+            .GET()
+            .build();
+
+            HttpResponse<String> response = httpClient.send(
+                request, 
+                HttpResponse.BodyHandlers.ofString()
+            );
+
+            if(response.statusCode() == 204) {
+                return;
+            }
+
+            throw buildApiException(response);
     }
 
     public SpaceSummaryResponse getSpaceSummary(int lotId) 
@@ -148,6 +181,67 @@ public class ParkingApiClient {
         throw buildApiException(response);
     }
 
+    public ParkingSessionResponse updatePlateNumber(
+        int lotId,
+        long sessionId,
+        UpdateLicensePlateRequest updateRequest, 
+        String adminKey
+    )
+        throws ParkingApiException, IOException, InterruptedException {
+        
+        String json = jsonMapper.writeValueAsString(updateRequest);
+        HttpRequest request = adminRequestBuilder(
+            "/lots/" + lotId + "/parking_sessions/" + sessionId, 
+            adminKey
+        )
+        .header("Content-Type", "application/json")
+        .method("PATCH", HttpRequest.BodyPublishers.ofString(json))
+        .build();
+
+        HttpResponse<String> response = httpClient.send(
+            request, 
+            HttpResponse.BodyHandlers.ofString()
+        );
+
+        if(response.statusCode() == 200) {
+            return jsonMapper.readValue(
+                response.body(), 
+                ParkingSessionResponse.class
+            );
+        }
+
+        throw buildApiException(response);
+    }
+
+    public ParkingSpaceResponse reassignParkingSpace(
+        int lotId,
+        long sessionId,
+        String adminKey
+    ) 
+        throws ParkingApiException, IOException, InterruptedException {
+    
+        HttpRequest request = adminRequestBuilder(
+            "/lots/" + lotId + "/parking_sessions/" + sessionId + "/reallocate", 
+            adminKey
+        )
+        .POST(HttpRequest.BodyPublishers.noBody())
+        .build();
+
+        HttpResponse<String> response = httpClient.send(
+            request, 
+            HttpResponse.BodyHandlers.ofString()
+        );
+
+        if(response.statusCode() == 200) {
+            return jsonMapper.readValue(
+                response.body(), 
+                ParkingSpaceResponse.class
+            );
+        }
+
+        throw buildApiException(response);
+    }
+
     public ParkingSessionResponse getParkingSession(int lotId, long sessionId) 
         throws ParkingApiException, IOException, InterruptedException{
         
@@ -204,12 +298,16 @@ public class ParkingApiClient {
         throw buildApiException(response);
     }
     
-    public List<FloorSummaryResponse> getFloorSummaries(int lotId) 
+    public List<FloorSummaryResponse> getFloorSummaries(
+        int lotId,
+        String adminKey
+    ) 
         throws ParkingApiException, IOException, InterruptedException{
         
-        HttpRequest request = HttpRequest.newBuilder()
-            .uri(baseUri.resolve("/lots/" + lotId + "/floors"))
-            .timeout(REQUEST_TIMEOUT)
+        HttpRequest request = adminRequestBuilder(
+            "/lots/" + lotId + "/floors", 
+            adminKey
+            )
             .GET()
             .build();
 
@@ -218,9 +316,7 @@ public class ParkingApiClient {
             HttpResponse.BodyHandlers.ofString()
         );
 
-        int status = response.statusCode();
-
-        if(status == 200) {
+        if(response.statusCode() == 200) {
             return jsonMapper.readValue(
                 response.body(), 
                 new TypeReference<List<FloorSummaryResponse>>() {}
@@ -230,12 +326,17 @@ public class ParkingApiClient {
         throw buildApiException(response);
     }
 
-    public List<ParkingSpaceResponse> getFloorSpaces(int lotId, int floorNumber) 
+    public List<ParkingSpaceResponse> getFloorSpaces(
+        int lotId, 
+        int floorNumber,
+        String adminKey
+    ) 
         throws ParkingApiException, IOException, InterruptedException{
         
-        HttpRequest request = HttpRequest.newBuilder()
-            .uri(baseUri.resolve("/lots/" + lotId + "/floors/" + floorNumber + "/spaces"))
-            .timeout(REQUEST_TIMEOUT)
+        HttpRequest request = adminRequestBuilder(
+            "/lots/" + lotId + "/floors/" + floorNumber + "/spaces", 
+            adminKey
+            )
             .GET()
             .build();
 
@@ -244,15 +345,39 @@ public class ParkingApiClient {
             HttpResponse.BodyHandlers.ofString()
         );
 
-        int status = response.statusCode();
-
-        if(status == 200) {
+        if(response.statusCode() == 200) {
             return jsonMapper.readValue(
                 response.body(), 
                 new TypeReference<List<ParkingSpaceResponse>>() {}
             );
         }
             
+        throw buildApiException(response);
+    }
+
+    public void deleteParkingSession(
+        int lotId,
+        long sessionId,
+        String adminKey
+    )
+        throws ParkingApiException, IOException, InterruptedException {
+
+        HttpRequest request = adminRequestBuilder(
+            "/lots/" + lotId + "/parking_sessions/" + sessionId, 
+            adminKey
+        )
+        .DELETE()
+        .build();
+
+        HttpResponse<String> response = httpClient.send(
+            request, 
+            HttpResponse.BodyHandlers.ofString()
+        );
+
+        if(response.statusCode() == 204) {
+            return;
+        }
+
         throw buildApiException(response);
     }
 }

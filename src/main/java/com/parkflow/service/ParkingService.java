@@ -41,6 +41,7 @@ import com.parkflow.persistence.repository.ParkingFloorRepository;
 import com.parkflow.persistence.repository.ParkingLotRepository;
 import com.parkflow.persistence.repository.ParkingSessionRepository;
 import com.parkflow.persistence.repository.ParkingSpaceRepository;
+import com.parkflow.validation.LicensePlateRules;
 
 import jakarta.persistence.EntityManager;
 
@@ -90,6 +91,20 @@ public class ParkingService {
                         );
 
         return requireLot;
+    }
+
+    private ParkingSessionEntity requireSessionEntity(
+        int lotId,
+        long sessionId
+    ) {
+        ParkingSessionId is = new ParkingSessionId(lotId, sessionId);
+
+        return parkingSessionRepo
+            .findById(is)
+            .orElseThrow(() -> new ParkingException(
+                ParkingFailure.SESSION_NOT_FOUND, 
+                "Parking session not found: " + sessionId
+            ));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -173,6 +188,48 @@ public class ParkingService {
 
         return new ParkingExitResult(parkingDurationMin, parkingFeeKrw);
 
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public ParkingSessionSnapshot updatePlateNumber(
+        int lotId,
+        long sessionId,
+        String newPlateNumber
+    ) {
+        if(!LicensePlateRules.isValid(newPlateNumber)) {
+            throw new ParkingException(
+                ParkingFailure.PLATE_NUMBER_INVALID, 
+                "Invalid plate number.s"
+            );
+        }
+
+        requireLockedLot(lotId);
+
+        ParkingSessionEntity session = requireSessionEntity(lotId, sessionId);
+
+        if(session.getPlateNumber().equals(newPlateNumber)) {
+            return ParkingRecordMapper.toSnapshot(session);
+        }
+
+        if(session.isActive()) {
+            boolean isParked = parkingSessionRepo
+                .findById_LotIdAndPlateNumberAndExitTimeIsNull(
+                    lotId,
+                    newPlateNumber
+                )
+                .isPresent();
+
+            if(isParked) {
+                throw new ParkingException(
+                    ParkingFailure.VEHICLE_ALREADY_PARKED, 
+                    "Vehicle already parked."
+                );
+            }
+        }
+
+        session.updatePlateNumber(newPlateNumber);
+
+        return ParkingRecordMapper.toSnapshot(session);
     }
 
     @Transactional(

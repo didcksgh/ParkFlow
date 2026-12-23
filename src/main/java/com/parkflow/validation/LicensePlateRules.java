@@ -27,4 +27,9 @@ public class LicensePlateRules {
 
     //prevent instantiation
     private LicensePlateRules() {}
+
+    public static boolean isValid(String plateNumber) {
+        return plateNumber != null 
+            && plateNumber.matches(PLATE_REGEX);
+    }
 }

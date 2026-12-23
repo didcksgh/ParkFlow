@@ -5,18 +5,23 @@ import java.io.PrintStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
+import java.util.Comparator;
 import java.util.List;
 import java.util.NoSuchElementException;
 import java.util.Scanner;
 
 import com.parkflow.api.client.ParkingApiClient;
+import com.parkflow.api.dto.FloorSummaryResponse;
 import com.parkflow.api.dto.ParkingSessionResponse;
+import com.parkflow.api.dto.ParkingSpaceResponse;
 import com.parkflow.api.dto.SpaceSummaryResponse;
+import com.parkflow.api.dto.UpdateLicensePlateRequest;
 import com.parkflow.api.dto.VehicleEntryRequest;
 import com.parkflow.api.dto.VehicleEntryResponse;
 import com.parkflow.api.dto.VehicleExitRequest;
 import com.parkflow.api.dto.VehicleExitResponse;
 import com.parkflow.api.exception.ParkingApiException;
+import com.parkflow.domain.ParkingSpaceState;
 
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
@@ -116,6 +121,10 @@ public class ConsoleController {
                     printParkingHistory(result);
                     break;
                 }
+                case "6": {
+                    enterAdminMenu();
+                    break;
+                }
                 case "0":
                     out.println("Exiting ParkFlow...");
                     isRun = false;
@@ -135,9 +144,7 @@ public class ConsoleController {
                 out.println("Invalid Session ID. Please Enter a valid number.");
 
             } catch(ParkingApiException e) {
-                out.println("Status Code: " + e.getStatusCode());
-                out.println("Error Code: " + e.getErrorCode());
-                out.println("Message: " + e.getMessage());
+                printApiError(e);
 
             } catch(IOException e) {
                 out.println("Failed to communicate with the server.");
@@ -152,8 +159,258 @@ public class ConsoleController {
         
     }
 
+    private void enterAdminMenu() 
+        throws ParkingApiException, IOException, InterruptedException {
+        
+        out.print("Enter Admin Key: ");
+        String adminKey = scanner.nextLine();
+
+        if(adminKey.isBlank()) {
+            out.println("Admin key must not be blank.");
+            return;
+        }
+
+        apiClient.verifyAdminKey(adminKey);
+
+        out.println("Admin authentication successful.");
+
+        runAdminMenu(adminKey);
+    }
+
+    private long readSessionId() {
+        out.print("Enter Session ID: ");
+        String input = scanner.nextLine();
+
+        long sessionId = Long.parseLong(input);
+
+        if (sessionId <= 0) {
+            throw new NumberFormatException(
+                "Session ID must be positive."
+            );
+        }
+
+        return sessionId;
+    }
+
+    private void runAdminMenu(String adminKey) 
+        throws ParkingApiException, IOException, InterruptedException
+    {
+        while(true) {
+            printAdminMenu();
+            try{
+                String option = scanner.nextLine();
+
+                switch(option) {
+                    case "1": {
+                        out.println("Selected: Detailed availability");
+                        viewDetailedAvailability(adminKey);
+                        break;
+                    }
+
+                    case "2": {
+                        out.println("Selected: Update License Plate");
+                        UpdateLicensePlate(adminKey);
+                        break;
+                    }
+
+                    case "3": {
+                        out.println("Selected: Reallocate Parking Space");
+                        reallocateParkingSpace(adminKey);
+                        break;
+                    }
+
+                    case "4": {
+                        out.println("Selected: Delete Parking Session");
+                        deleteParkingSession(adminKey);
+                        break;
+                    }
+
+                    case "0": {
+                        out.println("Admin session ended.");
+                        return;
+                    }
+
+                    default: {
+                        out.println("Please, select the valid option");
+                        break;
+                    }
+                }
+            }catch (NumberFormatException e) {
+                out.println(
+                    "Invalid Session ID. Please Enter a valid number."
+                );
+
+            } catch (ParkingApiException e) {
+                printApiError(e);
+
+                if (e.getStatusCode() == 401) {
+                    out.println("Admin authentication failed.");
+                    out.println("Admin session ended.");
+                    return;
+                }
+
+            } catch (IOException e) {
+                out.println("Failed to communicate with the server.");
+                out.println(
+                    "Check the current state before retrying."
+                );
+            }
+        }
+    }
+
+    private void viewDetailedAvailability(String adminKey) 
+        throws ParkingApiException, IOException, InterruptedException{
+        
+        while(true) {
+            SpaceSummaryResponse lotSummary = apiClient.getSpaceSummary(lotId);
+
+            List<FloorSummaryResponse> floorSummaries = 
+                apiClient.getFloorSummaries(lotId, adminKey);
+            
+            printSpaceSummary(lotSummary);
+            printFloorSummaries(floorSummaries);
+
+            out.println("Enter Floor Number: " );
+            out.println("0. Return to Admin Menu");
+
+            String input = scanner.nextLine();
+
+            int floorNumber;
+
+            try{
+                floorNumber = Integer.parseInt(input);
+            } catch(NumberFormatException e) {
+                out.println("Invalid floor number.");
+                continue;
+            }
+
+            if(floorNumber == 0) {
+                return;
+            }
+
+            boolean floorExists = floorSummaries.stream()
+                .anyMatch(floor -> floor.floorNumber() == floorNumber);
+            
+            if(!floorExists) {
+                out.println("Please select a listed floor.");
+                continue;
+            }
+
+            viewFloorSpaces(floorNumber, adminKey);
+        }   
+    }
+
+    private void viewFloorSpaces(int floorNumber, String adminKey) 
+        throws ParkingApiException, IOException, InterruptedException
+    {
+        while(true) {
+            List<ParkingSpaceResponse> spaces = apiClient.getFloorSpaces(
+                lotId, 
+                floorNumber, 
+                adminKey
+            );
+
+            printFloorSpaces(floorNumber, spaces);
+
+            while(true) {
+                out.println("1. Refresh Floor Availability");
+                out.println("0. Return to Floor Selection");
+
+                String option = scanner.nextLine();
+
+                if("0".equals(option)) {
+                    return;
+                }
+
+                if("1".equals(option)) {
+                    break;
+                }
+
+                out.println("Please, select the valid option");
+            }
+        }     
+        
+    }
+
+    private void UpdateLicensePlate(String adminKey) 
+        throws ParkingApiException, IOException, InterruptedException
+    {
+        
+        long sessionId = readSessionId();
+
+        out.print("Enter New Plate Number: ");
+        String newPlateNumber = scanner.nextLine();
+
+        UpdateLicensePlateRequest request = 
+            new UpdateLicensePlateRequest(newPlateNumber);
+
+        ParkingSessionResponse response = apiClient.updatePlateNumber(
+            lotId, 
+            sessionId, 
+            request, 
+            adminKey
+        );
+
+        out.println("License plate updated successfully.");
+
+        printParkingSessionResponse(response);
+    }
+
+    private void reallocateParkingSpace(String adminKey)
+        throws ParkingApiException, IOException, InterruptedException 
+    {
+        long sessionId = readSessionId();
+
+        ParkingSpaceResponse response = apiClient.reassignParkingSpace(
+            lotId, 
+            sessionId, 
+            adminKey
+        );
+
+        out.println("Parking space reallocate successfully");
+
+        out.println(
+            "New Assigned Parking Space: " 
+            + formatParkingLocation(response.floorNumber(), response.spaceNumber())
+        );
+    }
+
+    private void deleteParkingSession(String adminKey) 
+        throws ParkingApiException, IOException, InterruptedException
+    {
+        long sessionId = readSessionId();
+
+        out.println(
+            "WARNING: This operation permanently deletes "
+            + "the parking session."
+        );
+
+        out.print("Type YES to confirm deletion: ");
+        String input = scanner.nextLine();
+
+        if(!input.toUpperCase().equals("YES")) {
+            out.println("Session deletion cancelled.");
+            return;
+        }
+
+        apiClient.deleteParkingSession(
+            lotId, 
+            sessionId, 
+            adminKey
+        );
+
+        out.println("Parking session deleted successfully.");
+        out.println("Deleted Session ID: " + sessionId);
+    }
+
     private String formatParkingLocation(int floorNumber, int spaceNumber) {
         return "B%d-%02d".formatted(floorNumber, spaceNumber);
+    }
+
+    private void printApiError(ParkingApiException e) {
+        out.println("Status Code: " + e.getStatusCode());
+        out.println("Error Code: " + e.getErrorCode());
+        out.println("Message: " + e.getMessage());
     }
 
     private void printMenu() {
@@ -163,8 +420,20 @@ public class ConsoleController {
         out.println("3. Exit Vehicle");
         out.println("4. Search Parking Session");
         out.println("5. View Vehicle Parking History");
+        out.println("6. Admin Menu");
         out.println("0. Exit");
         out.println("==============================");
+        out.println("Select an option:");
+    }
+
+    private void printAdminMenu() {
+        out.println("========== ParkFlow Admin ==========");
+        out.println("1. View Detailed Parking Availability");
+        out.println("2. Update License Plate");
+        out.println("3. Reallocate Parking Space");
+        out.println("4. Delete Parking Session");
+        out.println("0. Return to Main Menu");
+        out.println("===================================");
         out.println("Select an option:");
     }
 
@@ -221,4 +490,95 @@ public class ConsoleController {
         }
         out.println("=====================================");
     }
+
+    private void printFloorSummaries(List<FloorSummaryResponse> floorSummaries) {
+        out.println("========== Floor Availability ==========");
+
+        out.printf(
+            "%-8s %8s %10s %10s%n",
+            "Floor",
+            "Total",
+            "Occupied",
+            "Available"
+        );
+
+        out.println("----------------------------------------");
+
+        for(FloorSummaryResponse floor : floorSummaries) {
+            SpaceSummaryResponse summary = floor.spaceSummary();
+
+            out.printf(
+                "%-8s %8d %10d %10d%n",
+                "B" + floor.floorNumber(),
+                summary.totalSpaceCount(),
+                summary.occupiedSpaceCount(),
+                summary.availableSpaceCount()
+            );
+        }
+
+        if(floorSummaries.isEmpty()) {
+            out.println("No parking floors found.");
+        }
+
+        out.println("----------------------------------------");
+    }
+
+    private void printFloorSpaces(
+        int floorNumber, 
+        List<ParkingSpaceResponse> spaces
+    ) {
+        long availableSpaceCount = spaces.stream()
+            .filter(space ->
+                space.currentState() == ParkingSpaceState.AVAILABLE   
+            )
+            .count();
+
+        long occupiedSpaceCount = spaces.stream()
+            .filter(space ->
+                space.currentState() == ParkingSpaceState.OCCUPIED   
+            )
+            .count();
+
+        out.println("========== B" + floorNumber
+            + " Parking Spaces ==========");
+
+        out.println("Total Spaces: " + spaces.size());
+        out.println("Occupied Spaces: " + occupiedSpaceCount);
+        out.println("Available Spaces: " + availableSpaceCount);
+
+        out.println("----------------------------------------");
+
+        spaces.stream()
+            .sorted(
+                Comparator.comparingInt(
+                    ParkingSpaceResponse::spaceNumber
+                )
+            )
+            .forEach(space -> {
+                String location = formatParkingLocation(
+                    space.floorNumber(),
+                    space.spaceNumber()
+                );
+
+                String indicator =
+                    space.currentState() == ParkingSpaceState.AVAILABLE
+                        ? "O"
+                        : "X";
+
+                out.printf(
+                    "%-10s [%s] %s%n",
+                    location,
+                    indicator,
+                    space.currentState()
+                );
+            });
+
+        if (spaces.isEmpty()) {
+            out.println("No parking spaces found.");
+        }
+
+        out.println("----------------------------------------");
+        out.println("O: Available | X: Occupied");
+        out.println("========================================");
+        }
 }

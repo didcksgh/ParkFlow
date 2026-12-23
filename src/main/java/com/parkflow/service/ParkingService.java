@@ -270,6 +270,14 @@ public class ParkingService {
         );
     }
 
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void deleteParkingSession(int lotId, long sessionId) {
+        requireLotEntity(lotId);
+        ParkingSessionEntity session = requireSessionEntity(lotId, sessionId);
+
+        parkingSessionRepo.delete(session);
+    }
+
     @Transactional(
         readOnly = true,
         isolation = Isolation.REPEATABLE_READ

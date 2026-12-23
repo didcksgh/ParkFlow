@@ -41,6 +41,7 @@ import com.parkflow.persistence.repository.ParkingFloorRepository;
 import com.parkflow.persistence.repository.ParkingLotRepository;
 import com.parkflow.persistence.repository.ParkingSessionRepository;
 import com.parkflow.persistence.repository.ParkingSpaceRepository;
+import com.parkflow.validation.LicensePlateRules;
 
 import jakarta.persistence.EntityManager;
 
@@ -90,6 +91,20 @@ public class ParkingService {
                         );
 
         return requireLot;
+    }
+
+    private ParkingSessionEntity requireSessionEntity(
+        int lotId,
+        long sessionId
+    ) {
+        ParkingSessionId id = new ParkingSessionId(lotId, sessionId);
+
+        return parkingSessionRepo
+            .findById(id)
+            .orElseThrow(() -> new ParkingException(
+                ParkingFailure.SESSION_NOT_FOUND, 
+                "Parking session not found: " + sessionId
+            ));
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
@@ -173,6 +188,94 @@ public class ParkingService {
 
         return new ParkingExitResult(parkingDurationMin, parkingFeeKrw);
 
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public ParkingSessionSnapshot updatePlateNumber(
+        int lotId,
+        long sessionId,
+        String newPlateNumber
+    ) {
+        if(!LicensePlateRules.isValid(newPlateNumber)) {
+            throw new ParkingException(
+                ParkingFailure.PLATE_NUMBER_INVALID, 
+                "Invalid plate number."
+            );
+        }
+
+        requireLockedLot(lotId);
+
+        ParkingSessionEntity session = requireSessionEntity(lotId, sessionId);
+
+        if(session.getPlateNumber().equals(newPlateNumber)) {
+            return ParkingRecordMapper.toSnapshot(session);
+        }
+
+        if(session.isActive()) {
+            boolean isParked = parkingSessionRepo
+                .findById_LotIdAndPlateNumberAndExitTimeIsNull(
+                    lotId,
+                    newPlateNumber
+                )
+                .isPresent();
+
+            if(isParked) {
+                throw new ParkingException(
+                    ParkingFailure.VEHICLE_ALREADY_PARKED, 
+                    "Vehicle already parked."
+                );
+            }
+        }
+
+        session.updatePlateNumber(newPlateNumber);
+
+        return ParkingRecordMapper.toSnapshot(session);
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public ParkingSpaceSnapshot reassignParkingSpace(
+        int lotId,
+        long sessionId
+    ) {
+        requireLockedLot(lotId);
+        ParkingSessionEntity session = requireSessionEntity(lotId, sessionId);
+
+        if(!session.isActive()) {
+            throw new ParkingException(
+                ParkingFailure.SESSION_ALREADY_CLOSED, 
+                "Vehicle already exited."
+            );
+        }
+
+        List<ParkingSpaceEntity> availableSpaces = parkingSpaceRepo
+            .findAvailableSpacesByLotId(
+                lotId, 
+                PageRequest.of(0, 1)
+            );
+
+        if(availableSpaces.isEmpty()) {
+            throw new ParkingException(
+                ParkingFailure.LOT_FULL, 
+                "No alternative parking space is available."
+            );
+        }
+        ParkingSpaceEntity newSpace = availableSpaces.getFirst();
+        session.reassignParkingSpace(newSpace);
+
+        return new ParkingSpaceSnapshot(
+            newSpace.getId().getSpaceId(),
+            newSpace.getFloorNumber(),
+            newSpace.getSpaceNumber(),
+            ParkingSpaceState.OCCUPIED
+        );
+    }
+
+    @Transactional(isolation = Isolation.READ_COMMITTED)
+    public void deleteParkingSession(int lotId, long sessionId) {
+        requireLockedLot(lotId);
+        ParkingSessionEntity session = requireSessionEntity(lotId, sessionId);
+
+        parkingSessionRepo.delete(session);
     }
 
     @Transactional(

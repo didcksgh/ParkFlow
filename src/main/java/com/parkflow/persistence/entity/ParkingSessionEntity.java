@@ -3,6 +3,7 @@ package com.parkflow.persistence.entity;
 import java.time.Instant;
 
 import com.parkflow.persistence.entity.id.ParkingSessionId;
+import com.parkflow.validation.LicensePlateRules;
 
 import jakarta.persistence.Column;
 import jakarta.persistence.EmbeddedId;
@@ -96,5 +97,47 @@ public class ParkingSessionEntity {
 
         this.exitTime = exitTime;
         this.parkingFeeKrw = fee;
+    }
+
+    public boolean isActive() {
+        return exitTime == null;
+    }
+
+    public void updatePlateNumber(String newPlateNumber) {
+        if(!LicensePlateRules.isValid(newPlateNumber)) {
+            throw new IllegalArgumentException(
+                "Invalid plate number."
+            );
+        }
+        this.plateNumber = newPlateNumber;
+    }
+
+    public void reassignParkingSpace(ParkingSpaceEntity newSpace) {
+        if(newSpace == null) {
+            throw new IllegalArgumentException(
+                "Parking space must not be null."
+            );
+        }
+
+        if(!isActive()) {
+            throw new IllegalStateException(
+                "Cannot reassign a completed parkling session."
+            );
+        }
+
+        if(newSpace.getId().getLotId() != id.getLotId()) {
+            throw new IllegalArgumentException(
+                "Parking space must belong to the same parking lot."
+            );
+        }
+
+        if(newSpace.getId().getSpaceId() == this.spaceId) {
+            throw new IllegalArgumentException(
+                "New parking space must differ from the current space."
+            );
+        }
+
+        this.spaceId = newSpace.getId().getSpaceId();
+        this.parkingSpace = newSpace;
     }
 }

@@ -33,6 +33,9 @@ public class GlobalExceptionHandler {
             
             case VEHICLE_ALREADY_PARKED, LOT_FULL, SESSION_ALREADY_CLOSED
                 -> HttpStatus.CONFLICT;
+            
+            case PLATE_NUMBER_INVALID
+                -> HttpStatus.BAD_REQUEST;
         };
 
         String errCode = switch(failure) {
@@ -42,6 +45,7 @@ public class GlobalExceptionHandler {
             case LOT_FULL -> "PARKING_LOT_FULL";
             case SESSION_ALREADY_CLOSED -> "PARKING_SESSION_ALREADY_EXITED";
             case FLOOR_NOT_FOUND -> "PARKING_FLOOR_NOT_FOUND";
+            case PLATE_NUMBER_INVALID -> "PLATE_NUMBER_INVALID";
 
         };
 

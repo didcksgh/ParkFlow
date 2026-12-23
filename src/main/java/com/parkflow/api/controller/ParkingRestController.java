@@ -6,6 +6,7 @@ import com.parkflow.api.dto.FloorSummaryResponse;
 import com.parkflow.api.dto.ParkingSessionResponse;
 import com.parkflow.api.dto.ParkingSpaceResponse;
 import com.parkflow.api.dto.SpaceSummaryResponse;
+import com.parkflow.api.dto.UpdateLicensePlateRequest;
 import com.parkflow.api.dto.VehicleEntryRequest;
 import com.parkflow.api.dto.VehicleEntryResponse;
 import com.parkflow.api.dto.VehicleExitRequest;
@@ -30,7 +31,9 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
@@ -51,13 +54,6 @@ public class ParkingRestController {
 
     }
 
-    @GetMapping("/space/summary")
-    public SpaceSummaryResponse getSpaceSummary(@PathVariable int lotId) {
-        SpaceSummary summary = service.getSpaceSummary(lotId);
-
-        return SpaceSummaryResponse.from(summary);
-    }
-    
     @PostMapping("/parking_sessions")
     public ResponseEntity<VehicleEntryResponse> enterVehicle(@PathVariable int lotId, @Valid @RequestBody VehicleEntryRequest request) {
         ParkingEntryResult result = service.enterVehicle(lotId, request.plateNumber());
@@ -76,6 +72,40 @@ public class ParkingRestController {
         VehicleExitResponse response = VehicleExitResponse.from(result);
        
         return ResponseEntity.ok(response);
+    }
+
+    @PostMapping("/parking_sessions/{sessionId}/reallocate")
+    public ParkingSpaceResponse reassignParkingSpace(
+        @PathVariable int lotId,
+        @PathVariable long sessionId
+    ) {
+        ParkingSpaceSnapshot snapshot = service.reassignParkingSpace(
+            lotId, 
+            sessionId
+        );
+
+        return ParkingSpaceResponse.from(snapshot);
+    }
+
+    @PatchMapping("/parking_sessions/{sessionId}")
+    public ParkingSessionResponse updatePlateNumber(
+        @PathVariable int lotId,
+        @PathVariable long sessionId,
+        @Valid @RequestBody UpdateLicensePlateRequest request
+    ) {
+        ParkingSessionSnapshot snapshot = service.updatePlateNumber(
+            lotId, 
+            sessionId, 
+            request.plateNumber()
+        );
+
+        return ParkingSessionResponse.from(snapshot);
+    }
+    @GetMapping("/space/summary")
+    public SpaceSummaryResponse getSpaceSummary(@PathVariable int lotId) {
+        SpaceSummary summary = service.getSpaceSummary(lotId);
+
+        return SpaceSummaryResponse.from(summary);
     }
     
     @GetMapping("/parking_sessions/{sessionId}")
@@ -123,5 +153,15 @@ public class ParkingRestController {
             response.add(ParkingSpaceResponse.from(snapshot));
         }
         return response;
-    }   
+    } 
+    
+    @DeleteMapping("/parking_sessions/{sessionId}")
+    public ResponseEntity<Void> deleteParkingSession(
+        @PathVariable int lotId,
+        @PathVariable long sessionId
+    ) {
+        service.deleteParkingSession(lotId, sessionId);
+
+        return ResponseEntity.noContent().build();
+    }
 }

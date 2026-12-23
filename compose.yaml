@@ -12,6 +12,38 @@ services:
       - "127.0.0.1:3306:3306"
     volumes:
       - mysql-data:/var/lib/mysql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          MYSQL_PWD="$${MYSQL_PASSWORD}" mysql
+          --protocol=TCP
+          -h 127.0.0.1
+          -u "$${MYSQL_USER}"
+          -D "$${MYSQL_DATABASE}"
+          -e "SELECT 1" > /dev/null
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: parkflow:local
+    container_name: parkflow-app
+    environment:
+      SPRING_DATASOURCE_URL: "jdbc:mysql://mysql:3306/parkflow?connectionTimeZone=UTC&forceConnectionTimeZoneToSession=true"
+      MYSQL_USER: ${MYSQL_USER:?MYSQL_USER is required}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?MYSQL_PASSWORD is required}
+      ADMIN_KEY: ${ADMIN_KEY:?ADMIN_KEY is required}
+      TZ: UTC
+    ports:
+      - "127.0.0.1:8080:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
 
 volumes:
   mysql-data:

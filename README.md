@@ -1,5 +1,10 @@
 # ParkFlow — Parking Management REST API & CLI
 
+> **V3 Docker Deployment:** See the
+> [Docker Deployment Guide](docs/deployment/docker.md)
+> for containerized application startup, database configuration,
+> CLI connectivity, and persistent storage.
+
 **ParkFlow** is a Java parking-management application developed in two stages: a domain-focused, console-based **V1**, followed by a Spring Boot REST API and an interactive HTTP client in **V2**.
 
 The project focuses on separating business rules from transport and user-interface concerns, managing parking-session state consistently, and verifying behavior through automated tests. It is a learning and portfolio project, **not a production parking or payment system**.

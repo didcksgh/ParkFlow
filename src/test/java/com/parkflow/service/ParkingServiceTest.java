@@ -21,6 +21,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.NullAndEmptySource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
 import org.mockito.InOrder;
@@ -460,5 +461,341 @@ class ParkingServiceTest {
         assertEquals(ParkingFailure.LOT_NOT_FOUND, ex.getFailure());
         verify(parkingLotRepo).findById(UNKNOWN_LOT_ID);
         verifyNoInteractions(parkingFloorRepo, parkingSpaceRepo, parkingSessionRepo, entityManager);
+    }
+
+    // Phase 5: Administrative mutations
+
+    private static final String NEW_PLATE_NUMBER = "123나4567";
+    private static final long ADMIN_SESSION_ID = 42L;
+
+    private ParkingSessionEntity stubSession(ParkingLotEntity lot) {
+        ParkingSessionEntity session = createSession(lot, ADMIN_SESSION_ID, CLOCK.instant());
+        when(parkingSessionRepo.findById(new ParkingSessionId(lot.getLotId(), ADMIN_SESSION_ID)))
+            .thenReturn(Optional.of(session));
+        return session;
+    }
+
+    private void assertParkingFailure(ParkingFailure expected, Runnable operation) {
+        ParkingException exception = assertThrows(ParkingException.class, operation::run);
+        assertEquals(expected, exception.getFailure());
+    }
+
+    private void assertOriginalActiveSession(ParkingSessionEntity session) {
+        assertEquals(ADMIN_SESSION_ID, session.getId().getSessionId());
+        assertEquals(PLATE_NUMBER, session.getPlateNumber());
+        assertEquals(CLOCK.instant(), session.getEntryTime());
+        assertEquals(18, session.getSpaceId());
+        assertEquals(18, session.getParkingSpace().getId().getSpaceId());
+        assertNull(session.getExitTime());
+        assertNull(session.getParkingFeeKrw());
+    }
+
+    // License plate correction
+
+    @Test
+    void updatePlateNumber_whenActiveAndAvailable_updatesOnlyPlateNumber() {
+        ParkingLotEntity lot = stubLockedLot(LOT_ID);
+        ParkingSessionEntity session = stubSession(lot);
+        ParkingSpaceEntity originalSpace = session.getParkingSpace();
+        when(parkingSessionRepo.findById_LotIdAndPlateNumberAndExitTimeIsNull(LOT_ID, NEW_PLATE_NUMBER))
+            .thenReturn(Optional.empty());
+
+        assertEquals(new ParkingSessionSnapshot(ADMIN_SESSION_ID, NEW_PLATE_NUMBER,
+            CLOCK.instant(), null, null, 2, 3),
+            service.updatePlateNumber(LOT_ID, ADMIN_SESSION_ID, NEW_PLATE_NUMBER));
+        assertEquals(NEW_PLATE_NUMBER, session.getPlateNumber());
+        assertEquals(ADMIN_SESSION_ID, session.getId().getSessionId());
+        assertEquals(CLOCK.instant(), session.getEntryTime());
+        assertNull(session.getExitTime());
+        assertNull(session.getParkingFeeKrw());
+        assertEquals(18, session.getSpaceId());
+        assertSame(originalSpace, session.getParkingSpace());
+        assertEquals(1L, lot.getNextSessionId());
+
+        InOrder order = inOrder(parkingLotRepo, parkingSessionRepo);
+        order.verify(parkingLotRepo).findByIdForUpdate(LOT_ID);
+        order.verify(parkingSessionRepo).findById(new ParkingSessionId(LOT_ID, ADMIN_SESSION_ID));
+        order.verify(parkingSessionRepo).findById_LotIdAndPlateNumberAndExitTimeIsNull(LOT_ID, NEW_PLATE_NUMBER);
+        verifyNoMoreInteractions(parkingLotRepo, parkingSessionRepo);
+        verifyNoInteractions(parkingFloorRepo, parkingSpaceRepo, entityManager);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void updatePlateNumber_whenPlateIsUnchanged_skipsDuplicateLookup(boolean completed) {
+        ParkingLotEntity lot = stubLockedLot(LOT_ID);
+        ParkingSessionEntity session = stubSession(lot);
+        Instant exitTime = completed ? CLOCK.instant().plusSeconds(3600) : null;
+        Long fee = completed ? 3000L : null;
+        if (completed) {
+            session.applyExit(exitTime, fee);
+        }
+        ParkingSpaceEntity originalSpace = session.getParkingSpace();
+
+        assertEquals(new ParkingSessionSnapshot(ADMIN_SESSION_ID, PLATE_NUMBER,
+            CLOCK.instant(), exitTime, fee, 2, 3),
+            service.updatePlateNumber(LOT_ID, ADMIN_SESSION_ID, PLATE_NUMBER));
+        assertSame(originalSpace, session.getParkingSpace());
+        assertEquals(PLATE_NUMBER, session.getPlateNumber());
+        assertEquals(1L, lot.getNextSessionId());
+
+        InOrder order = inOrder(parkingLotRepo, parkingSessionRepo);
+        order.verify(parkingLotRepo).findByIdForUpdate(LOT_ID);
+        order.verify(parkingSessionRepo).findById(new ParkingSessionId(LOT_ID, ADMIN_SESSION_ID));
+        verifyNoMoreInteractions(parkingLotRepo, parkingSessionRepo);
+        verifyNoInteractions(parkingFloorRepo, parkingSpaceRepo, entityManager);
+    }
+
+    @Test
+    void updatePlateNumber_whenCompleted_skipsActivePlateConflictCheckAndPreservesExit() {
+        ParkingLotEntity lot = stubLockedLot(LOT_ID);
+        ParkingSessionEntity session = stubSession(lot);
+        Instant exitTime = CLOCK.instant().plusSeconds(3600);
+        session.applyExit(exitTime, 3000L);
+        ParkingSpaceEntity originalSpace = session.getParkingSpace();
+
+        assertEquals(new ParkingSessionSnapshot(ADMIN_SESSION_ID, NEW_PLATE_NUMBER,
+            CLOCK.instant(), exitTime, 3000L, 2, 3),
+            service.updatePlateNumber(LOT_ID, ADMIN_SESSION_ID, NEW_PLATE_NUMBER));
+        assertEquals(NEW_PLATE_NUMBER, session.getPlateNumber());
+        assertEquals(exitTime, session.getExitTime());
+        assertEquals(Integer.valueOf(3000), session.getParkingFeeKrw());
+        assertEquals(CLOCK.instant(), session.getEntryTime());
+        assertEquals(18, session.getSpaceId());
+        assertSame(originalSpace, session.getParkingSpace());
+        assertEquals(1L, lot.getNextSessionId());
+
+        InOrder order = inOrder(parkingLotRepo, parkingSessionRepo);
+        order.verify(parkingLotRepo).findByIdForUpdate(LOT_ID);
+        order.verify(parkingSessionRepo).findById(new ParkingSessionId(LOT_ID, ADMIN_SESSION_ID));
+        verifyNoMoreInteractions(parkingLotRepo, parkingSessionRepo);
+        verifyNoInteractions(parkingFloorRepo, parkingSpaceRepo, entityManager);
+    }
+
+    @Test
+    void updatePlateNumber_whenAnotherActiveSessionHasPlate_rejectsWithoutChangingSession() {
+        ParkingLotEntity lot = stubLockedLot(LOT_ID);
+        ParkingSessionEntity session = stubSession(lot);
+        ParkingSpaceEntity originalSpace = session.getParkingSpace();
+        ParkingSessionEntity other = new ParkingSessionEntity(
+            createSpace(lot, 1, 1, 1), 43L, NEW_PLATE_NUMBER, CLOCK.instant());
+        when(parkingSessionRepo.findById_LotIdAndPlateNumberAndExitTimeIsNull(LOT_ID, NEW_PLATE_NUMBER))
+            .thenReturn(Optional.of(other));
+
+        assertParkingFailure(ParkingFailure.VEHICLE_ALREADY_PARKED,
+            () -> service.updatePlateNumber(LOT_ID, ADMIN_SESSION_ID, NEW_PLATE_NUMBER));
+        assertOriginalActiveSession(session);
+        assertSame(originalSpace, session.getParkingSpace());
+        assertEquals(1L, lot.getNextSessionId());
+
+        InOrder order = inOrder(parkingLotRepo, parkingSessionRepo);
+        order.verify(parkingLotRepo).findByIdForUpdate(LOT_ID);
+        order.verify(parkingSessionRepo).findById(new ParkingSessionId(LOT_ID, ADMIN_SESSION_ID));
+        order.verify(parkingSessionRepo).findById_LotIdAndPlateNumberAndExitTimeIsNull(LOT_ID, NEW_PLATE_NUMBER);
+        verifyNoMoreInteractions(parkingLotRepo, parkingSessionRepo);
+        verifyNoInteractions(parkingFloorRepo, parkingSpaceRepo, entityManager);
+    }
+
+    @ParameterizedTest
+    @NullAndEmptySource
+    @ValueSource(strings = {"   ", "ABC123", "123가456", "123가45678"})
+    void updatePlateNumber_whenInvalid_rejectsBeforeAccessingDatabase(String plate) {
+        assertParkingFailure(ParkingFailure.PLATE_NUMBER_INVALID,
+            () -> service.updatePlateNumber(LOT_ID, ADMIN_SESSION_ID, plate));
+        verifyNoInteractions(parkingLotRepo, parkingFloorRepo, parkingSpaceRepo,
+            parkingSessionRepo, entityManager);
+    }
+
+    @Test
+    void updatePlateNumber_usesRequestedLotForSessionAndConflictLookup() {
+        int otherLotId = 2;
+        ParkingLotEntity lot = stubLockedLot(otherLotId);
+        ParkingSessionEntity session = stubSession(lot);
+        when(parkingSessionRepo.findById_LotIdAndPlateNumberAndExitTimeIsNull(otherLotId, NEW_PLATE_NUMBER))
+            .thenReturn(Optional.empty());
+
+        assertEquals(NEW_PLATE_NUMBER,
+            service.updatePlateNumber(otherLotId, ADMIN_SESSION_ID, NEW_PLATE_NUMBER).plateNumber());
+        assertEquals(otherLotId, session.getId().getLotId());
+
+        InOrder order = inOrder(parkingLotRepo, parkingSessionRepo);
+        order.verify(parkingLotRepo).findByIdForUpdate(otherLotId);
+        order.verify(parkingSessionRepo).findById(new ParkingSessionId(otherLotId, ADMIN_SESSION_ID));
+        order.verify(parkingSessionRepo).findById_LotIdAndPlateNumberAndExitTimeIsNull(otherLotId, NEW_PLATE_NUMBER);
+        verifyNoMoreInteractions(parkingLotRepo, parkingSessionRepo);
+        verifyNoInteractions(parkingFloorRepo, parkingSpaceRepo, entityManager);
+    }
+
+    // Automatic parking space reallocation
+
+    @Test
+    void reassignParkingSpace_whenAlternativeExists_updatesForeignKeyAndAssociation() {
+        ParkingLotEntity lot = stubLockedLot(LOT_ID);
+        ParkingSessionEntity session = stubSession(lot);
+        ParkingSpaceEntity newSpace = createSpace(lot, 1, 2, 2);
+        stubAvailableSpaces(LOT_ID, List.of(newSpace));
+
+        assertEquals(new ParkingSpaceSnapshot(2, 1, 2, ParkingSpaceState.OCCUPIED),
+            service.reassignParkingSpace(LOT_ID, ADMIN_SESSION_ID));
+        assertEquals(2, session.getSpaceId());
+        assertSame(newSpace, session.getParkingSpace());
+        assertEquals(ADMIN_SESSION_ID, session.getId().getSessionId());
+        assertEquals(PLATE_NUMBER, session.getPlateNumber());
+        assertEquals(CLOCK.instant(), session.getEntryTime());
+        assertNull(session.getExitTime());
+        assertNull(session.getParkingFeeKrw());
+        assertEquals(1L, lot.getNextSessionId());
+
+        InOrder order = inOrder(parkingLotRepo, parkingSessionRepo, parkingSpaceRepo);
+        order.verify(parkingLotRepo).findByIdForUpdate(LOT_ID);
+        order.verify(parkingSessionRepo).findById(new ParkingSessionId(LOT_ID, ADMIN_SESSION_ID));
+        order.verify(parkingSpaceRepo).findAvailableSpacesByLotId(LOT_ID, PageRequest.of(0, 1));
+        verifyNoMoreInteractions(parkingLotRepo, parkingSessionRepo, parkingSpaceRepo);
+        verifyNoInteractions(parkingFloorRepo, entityManager);
+    }
+
+    @Test
+    void reassignParkingSpace_whenSessionCompleted_rejectsBeforeSearchingSpaces() {
+        ParkingLotEntity lot = stubLockedLot(LOT_ID);
+        ParkingSessionEntity session = stubSession(lot);
+        Instant exitTime = CLOCK.instant().plusSeconds(3600);
+        session.applyExit(exitTime, 3000L);
+        ParkingSpaceEntity originalSpace = session.getParkingSpace();
+
+        assertParkingFailure(ParkingFailure.SESSION_ALREADY_CLOSED,
+            () -> service.reassignParkingSpace(LOT_ID, ADMIN_SESSION_ID));
+        assertEquals(exitTime, session.getExitTime());
+        assertEquals(Integer.valueOf(3000), session.getParkingFeeKrw());
+        assertEquals(18, session.getSpaceId());
+        assertSame(originalSpace, session.getParkingSpace());
+        assertEquals(PLATE_NUMBER, session.getPlateNumber());
+        assertEquals(1L, lot.getNextSessionId());
+
+        InOrder order = inOrder(parkingLotRepo, parkingSessionRepo);
+        order.verify(parkingLotRepo).findByIdForUpdate(LOT_ID);
+        order.verify(parkingSessionRepo).findById(new ParkingSessionId(LOT_ID, ADMIN_SESSION_ID));
+        verifyNoMoreInteractions(parkingLotRepo, parkingSessionRepo);
+        verifyNoInteractions(parkingFloorRepo, parkingSpaceRepo, entityManager);
+    }
+
+    @Test
+    void reassignParkingSpace_whenNoAlternativeExists_preservesOriginalAssignment() {
+        ParkingLotEntity lot = stubLockedLot(LOT_ID);
+        ParkingSessionEntity session = stubSession(lot);
+        ParkingSpaceEntity originalSpace = session.getParkingSpace();
+        stubAvailableSpaces(LOT_ID, List.of());
+
+        assertParkingFailure(ParkingFailure.LOT_FULL,
+            () -> service.reassignParkingSpace(LOT_ID, ADMIN_SESSION_ID));
+        assertOriginalActiveSession(session);
+        assertSame(originalSpace, session.getParkingSpace());
+        assertEquals(1L, lot.getNextSessionId());
+
+        InOrder order = inOrder(parkingLotRepo, parkingSessionRepo, parkingSpaceRepo);
+        order.verify(parkingLotRepo).findByIdForUpdate(LOT_ID);
+        order.verify(parkingSessionRepo).findById(new ParkingSessionId(LOT_ID, ADMIN_SESSION_ID));
+        order.verify(parkingSpaceRepo).findAvailableSpacesByLotId(LOT_ID, PageRequest.of(0, 1));
+        verifyNoMoreInteractions(parkingLotRepo, parkingSessionRepo, parkingSpaceRepo);
+        verifyNoInteractions(parkingFloorRepo, entityManager);
+    }
+
+    @Test
+    void reassignParkingSpace_usesRequestedLotForSessionAndSpaceSearch() {
+        int otherLotId = 2;
+        ParkingLotEntity lot = stubLockedLot(otherLotId);
+        ParkingSessionEntity session = stubSession(lot);
+        ParkingSpaceEntity newSpace = createSpace(lot, 1, 1, 1);
+        stubAvailableSpaces(otherLotId, List.of(newSpace));
+
+        assertEquals(new ParkingSpaceSnapshot(1, 1, 1, ParkingSpaceState.OCCUPIED),
+            service.reassignParkingSpace(otherLotId, ADMIN_SESSION_ID));
+        assertSame(newSpace, session.getParkingSpace());
+        assertEquals(otherLotId, session.getId().getLotId());
+
+        InOrder order = inOrder(parkingLotRepo, parkingSessionRepo, parkingSpaceRepo);
+        order.verify(parkingLotRepo).findByIdForUpdate(otherLotId);
+        order.verify(parkingSessionRepo).findById(new ParkingSessionId(otherLotId, ADMIN_SESSION_ID));
+        order.verify(parkingSpaceRepo).findAvailableSpacesByLotId(otherLotId, PageRequest.of(0, 1));
+        verifyNoMoreInteractions(parkingLotRepo, parkingSessionRepo, parkingSpaceRepo);
+        verifyNoInteractions(parkingFloorRepo, entityManager);
+    }
+
+    // Hard delete: both active and completed sessions use the same locked deletion path.
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void deleteParkingSession_locksLotBeforeLookupAndDeletion(boolean completed) {
+        ParkingLotEntity lot = stubLockedLot(LOT_ID);
+        ParkingSessionEntity session = stubSession(lot);
+        if (completed) {
+            session.applyExit(CLOCK.instant().plusSeconds(3600), 3000L);
+        }
+
+        service.deleteParkingSession(LOT_ID, ADMIN_SESSION_ID);
+
+        InOrder order = inOrder(parkingLotRepo, parkingSessionRepo);
+        order.verify(parkingLotRepo).findByIdForUpdate(LOT_ID);
+        order.verify(parkingSessionRepo).findById(new ParkingSessionId(LOT_ID, ADMIN_SESSION_ID));
+        order.verify(parkingSessionRepo).delete(session);
+        verifyNoMoreInteractions(parkingLotRepo, parkingSessionRepo);
+        verifyNoInteractions(parkingFloorRepo, parkingSpaceRepo, entityManager);
+        assertEquals(1L, lot.getNextSessionId());
+    }
+
+    @Test
+    void deleteParkingSession_usesRequestedLotAndCompositeId() {
+        int otherLotId = 2;
+        ParkingLotEntity lot = stubLockedLot(otherLotId);
+        ParkingSessionEntity session = stubSession(lot);
+
+        service.deleteParkingSession(otherLotId, ADMIN_SESSION_ID);
+
+        InOrder order = inOrder(parkingLotRepo, parkingSessionRepo);
+        order.verify(parkingLotRepo).findByIdForUpdate(otherLotId);
+        order.verify(parkingSessionRepo).findById(new ParkingSessionId(otherLotId, ADMIN_SESSION_ID));
+        order.verify(parkingSessionRepo).delete(session);
+        verifyNoMoreInteractions(parkingLotRepo, parkingSessionRepo);
+        verifyNoInteractions(parkingFloorRepo, parkingSpaceRepo, entityManager);
+    }
+
+    // Common failure paths: no mutation may proceed without the target lot and session.
+
+    private void invokeAdminMutation(String operation, int lotId, long sessionId) {
+        switch (operation) {
+            case "plate" -> service.updatePlateNumber(lotId, sessionId, NEW_PLATE_NUMBER);
+            case "reassign" -> service.reassignParkingSpace(lotId, sessionId);
+            case "delete" -> service.deleteParkingSession(lotId, sessionId);
+            default -> throw new AssertionError("Unknown operation: " + operation);
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"plate", "reassign", "delete"})
+    void adminMutation_whenLotNotFound_stopsBeforeSessionLookup(String operation) {
+        when(parkingLotRepo.findByIdForUpdate(UNKNOWN_LOT_ID)).thenReturn(Optional.empty());
+
+        assertParkingFailure(ParkingFailure.LOT_NOT_FOUND,
+            () -> invokeAdminMutation(operation, UNKNOWN_LOT_ID, ADMIN_SESSION_ID));
+        verify(parkingLotRepo).findByIdForUpdate(UNKNOWN_LOT_ID);
+        verifyNoMoreInteractions(parkingLotRepo);
+        verifyNoInteractions(parkingFloorRepo, parkingSpaceRepo, parkingSessionRepo, entityManager);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"plate", "reassign", "delete"})
+    void adminMutation_whenSessionNotFound_stopsBeforeMutation(String operation) {
+        ParkingLotEntity lot = stubLockedLot(LOT_ID);
+        ParkingSessionId missingId = new ParkingSessionId(LOT_ID, 999L);
+        when(parkingSessionRepo.findById(missingId)).thenReturn(Optional.empty());
+
+        assertParkingFailure(ParkingFailure.SESSION_NOT_FOUND,
+            () -> invokeAdminMutation(operation, LOT_ID, 999L));
+
+        InOrder order = inOrder(parkingLotRepo, parkingSessionRepo);
+        order.verify(parkingLotRepo).findByIdForUpdate(LOT_ID);
+        order.verify(parkingSessionRepo).findById(missingId);
+        verifyNoMoreInteractions(parkingLotRepo, parkingSessionRepo);
+        verifyNoInteractions(parkingFloorRepo, parkingSpaceRepo, entityManager);
+        assertEquals(1L, lot.getNextSessionId());
     }
 }

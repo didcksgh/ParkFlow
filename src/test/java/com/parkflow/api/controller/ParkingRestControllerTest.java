@@ -1,11 +1,15 @@
 package com.parkflow.api.controller;
 
 import static org.hamcrest.Matchers.nullValue;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -16,9 +20,11 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.PessimisticLockingFailureException;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -49,6 +55,10 @@ class ParkingRestControllerTest {
     private static final String PLATE_NUMBER = "123가4567";
     private static final String LOT_PATH = "/lots/1";
     private static final String SESSIONS_PATH = LOT_PATH + "/parking_sessions";
+    private static final String SESSION_PATH = SESSIONS_PATH + "/" + SESSION_ID;
+    private static final String REALLOCATION_PATH = SESSION_PATH + "/reallocate";
+    private static final String NEW_PLATE_NUMBER = "123나4567";
+    private static final String NEW_PLATE_JSON = "{\"plate_number\":\"" + NEW_PLATE_NUMBER + "\"}";
     private static final String EXIT_PATH = SESSIONS_PATH + "/exit";
     private static final String FLOORS_PATH = LOT_PATH + "/floors";
     private static final String VALID_PLATE_JSON = "{\"plate_number\":\"" + PLATE_NUMBER + "\"}";
@@ -533,6 +543,219 @@ class ParkingRestControllerTest {
             .andExpect(header().string("WWW-Authenticate", "Bearer"))
             .andExpect(header().string("Cache-Control", "no-store"))
             .andExpect(jsonPath("$.error_code").value("ADMIN_KEY_INVALID"));
+        verifyNoInteractions(service);
+    }
+
+    // Phase 5: administrative mutations
+
+    private MockHttpServletRequestBuilder plateCorrectionRequest(String body) {
+        return patch(SESSION_PATH)
+            .contentType(MediaType.APPLICATION_JSON)
+            .content(body);
+    }
+
+    private MockHttpServletRequestBuilder mutationRequest(String operation) {
+        return switch (operation) {
+            case "plate" -> plateCorrectionRequest(NEW_PLATE_JSON);
+            case "reallocate" -> post(REALLOCATION_PATH);
+            case "delete" -> delete(SESSION_PATH);
+            default -> throw new IllegalArgumentException("Unknown operation: " + operation);
+        };
+    }
+
+    @Test
+    void updatePlateNumber_returnsUpdatedActiveSession() throws Exception {
+        when(service.updatePlateNumber(LOT_ID, SESSION_ID, NEW_PLATE_NUMBER))
+            .thenReturn(new ParkingSessionSnapshot(
+                SESSION_ID, NEW_PLATE_NUMBER, ENTRY_TIME, null, null, 2, 3
+            ));
+
+        mockMvc.perform(plateCorrectionRequest(NEW_PLATE_JSON)
+                .header("Authorization", ADMIN_AUTH))
+            .andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.session_id").value(130))
+            .andExpect(jsonPath("$.plate_number").value(NEW_PLATE_NUMBER))
+            .andExpect(jsonPath("$.entry_time").value(ENTRY_TIME.toString()))
+            .andExpect(jsonPath("$.exit_time").value(nullValue()))
+            .andExpect(jsonPath("$.parking_fee_krw").value(nullValue()))
+            .andExpect(jsonPath("$.floor_number").value(2))
+            .andExpect(jsonPath("$.space_number").value(3))
+            .andExpect(jsonPath("$.space_id").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.current_state").doesNotHaveJsonPath());
+
+        verify(service).updatePlateNumber(LOT_ID, SESSION_ID, NEW_PLATE_NUMBER);
+    }
+
+    @Test
+    void updatePlateNumber_returnsUpdatedCompletedSession() throws Exception {
+        when(service.updatePlateNumber(LOT_ID, SESSION_ID, NEW_PLATE_NUMBER))
+            .thenReturn(new ParkingSessionSnapshot(
+                SESSION_ID, NEW_PLATE_NUMBER, ENTRY_TIME, EXIT_TIME, 7000L, 2, 3
+            ));
+
+        mockMvc.perform(plateCorrectionRequest(NEW_PLATE_JSON)
+                .header("Authorization", ADMIN_AUTH))
+            .andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.session_id").value(130))
+            .andExpect(jsonPath("$.plate_number").value(NEW_PLATE_NUMBER))
+            .andExpect(jsonPath("$.entry_time").value(ENTRY_TIME.toString()))
+            .andExpect(jsonPath("$.exit_time").value(EXIT_TIME.toString()))
+            .andExpect(jsonPath("$.parking_fee_krw").value(7000))
+            .andExpect(jsonPath("$.floor_number").value(2))
+            .andExpect(jsonPath("$.space_number").value(3));
+
+        verify(service).updatePlateNumber(LOT_ID, SESSION_ID, NEW_PLATE_NUMBER);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {
+        "{\"plate_number\":\"ABC123\"}",
+        "{\"plate_number\":\"\"}",
+        "{\"plate_number\":\"   \"}",
+        "{\"plate_number\":null}",
+        "{}"
+    })
+    void updatePlateNumber_whenPlateIsInvalid_returnsBadRequest(String body) throws Exception {
+        mockMvc.perform(plateCorrectionRequest(body)
+                .header("Authorization", ADMIN_AUTH))
+            .andExpect(status().isBadRequest())
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.error_code").value("PLATE_NUMBER_INVALID"))
+            .andExpect(jsonPath("$.msg").value("Invalid plate number"));
+
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void reassignParkingSpace_returnsNewSpace() throws Exception {
+        when(service.reassignParkingSpace(LOT_ID, SESSION_ID))
+            .thenReturn(new ParkingSpaceSnapshot(19, 2, 4, ParkingSpaceState.OCCUPIED));
+
+        mockMvc.perform(post(REALLOCATION_PATH).header("Authorization", ADMIN_AUTH))
+            .andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.space_id").value(19))
+            .andExpect(jsonPath("$.floor_number").value(2))
+            .andExpect(jsonPath("$.space_number").value(4))
+            .andExpect(jsonPath("$.current_state").value("OCCUPIED"))
+            .andExpect(jsonPath("$.session_id").doesNotHaveJsonPath())
+            .andExpect(jsonPath("$.plate_number").doesNotHaveJsonPath());
+
+        verify(service).reassignParkingSpace(LOT_ID, SESSION_ID);
+    }
+
+    @Test
+    void deleteParkingSession_returnsNoContent() throws Exception {
+        mockMvc.perform(delete(SESSION_PATH).header("Authorization", ADMIN_AUTH))
+            .andExpect(status().isNoContent())
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(content().string(""));
+
+        verify(service).deleteParkingSession(LOT_ID, SESSION_ID);
+    }
+
+    // Common service failures and operation-specific conflict responses.
+
+    private void stubMutationFailure(String operation, RuntimeException failure) {
+        switch (operation) {
+            case "plate" -> when(service.updatePlateNumber(LOT_ID, SESSION_ID, NEW_PLATE_NUMBER))
+                .thenThrow(failure);
+            case "reallocate" -> when(service.reassignParkingSpace(LOT_ID, SESSION_ID))
+                .thenThrow(failure);
+            case "delete" -> doThrow(failure).when(service).deleteParkingSession(LOT_ID, SESSION_ID);
+            default -> throw new IllegalArgumentException("Unknown operation: " + operation);
+        }
+    }
+
+    private void verifyMutationCall(String operation) {
+        switch (operation) {
+            case "plate" -> verify(service).updatePlateNumber(LOT_ID, SESSION_ID, NEW_PLATE_NUMBER);
+            case "reallocate" -> verify(service).reassignParkingSpace(LOT_ID, SESSION_ID);
+            case "delete" -> verify(service).deleteParkingSession(LOT_ID, SESSION_ID);
+            default -> throw new IllegalArgumentException("Unknown operation: " + operation);
+        }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+        "plate, LOT_NOT_FOUND, PARKING_LOT_NOT_FOUND, 404",
+        "plate, SESSION_NOT_FOUND, PARKING_SESSION_NOT_FOUND, 404",
+        "plate, VEHICLE_ALREADY_PARKED, VEHICLE_ALREADY_PARKED, 409",
+        "plate, PLATE_NUMBER_INVALID, PLATE_NUMBER_INVALID, 400",
+        "reallocate, LOT_NOT_FOUND, PARKING_LOT_NOT_FOUND, 404",
+        "reallocate, SESSION_NOT_FOUND, PARKING_SESSION_NOT_FOUND, 404",
+        "reallocate, SESSION_ALREADY_CLOSED, PARKING_SESSION_ALREADY_EXITED, 409",
+        "reallocate, LOT_FULL, PARKING_LOT_FULL, 409",
+        "delete, LOT_NOT_FOUND, PARKING_LOT_NOT_FOUND, 404",
+        "delete, SESSION_NOT_FOUND, PARKING_SESSION_NOT_FOUND, 404"
+    })
+    void administrativeMutation_mapsServiceFailure(
+        String operation, ParkingFailure failure, String errorCode, int httpStatus
+    ) throws Exception {
+        String message = "Test service failure: " + failure.name();
+        stubMutationFailure(operation, new ParkingException(failure, message));
+
+        mockMvc.perform(mutationRequest(operation).header("Authorization", ADMIN_AUTH))
+            .andExpect(status().is(httpStatus))
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.error_code").value(errorCode))
+            .andExpect(jsonPath("$.msg").value(message));
+
+        verifyMutationCall(operation);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"plate", "reallocate", "delete"})
+    void administrativeMutation_whenLockFails_returnsServiceUnavailable(String operation)
+        throws Exception {
+        stubMutationFailure(operation, new PessimisticLockingFailureException("Test lock failure"));
+
+        mockMvc.perform(mutationRequest(operation).header("Authorization", ADMIN_AUTH))
+            .andExpect(status().isServiceUnavailable())
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.error_code").value("PARKING_LOT_BUSY"));
+
+        verifyMutationCall(operation);
+    }
+
+    // Authentication must run before service invocation or DTO validation.
+
+    @ParameterizedTest
+    @ValueSource(strings = {"plate", "reallocate", "delete"})
+    void administrativeMutation_whenKeyIsMissing_returnsUnauthorized(String operation)
+        throws Exception {
+        mockMvc.perform(mutationRequest(operation))
+            .andExpect(status().isUnauthorized())
+            .andExpect(header().string("WWW-Authenticate", "Bearer"))
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.error_code").value("ADMIN_KEY_INVALID"));
+
+        verifyNoInteractions(service);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"plate", "reallocate", "delete"})
+    void administrativeMutation_whenKeyIsInvalid_returnsUnauthorized(String operation)
+        throws Exception {
+        mockMvc.perform(mutationRequest(operation).header("Authorization", "Bearer wrong-key"))
+            .andExpect(status().isUnauthorized())
+            .andExpect(header().string("WWW-Authenticate", "Bearer"))
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.error_code").value("ADMIN_KEY_INVALID"));
+
+        verifyNoInteractions(service);
+    }
+
+    @Test
+    void updatePlateNumber_whenUnauthorizedAndBodyInvalid_rejectsBeforeValidation() throws Exception {
+        mockMvc.perform(plateCorrectionRequest("{}"))
+            .andExpect(status().isUnauthorized())
+            .andExpect(header().string("WWW-Authenticate", "Bearer"))
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.error_code").value("ADMIN_KEY_INVALID"));
+
         verifyNoInteractions(service);
     }
 }

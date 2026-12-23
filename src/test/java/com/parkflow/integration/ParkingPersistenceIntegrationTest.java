@@ -1,7 +1,9 @@
 package com.parkflow.integration;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
@@ -45,6 +47,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.testcontainers.junit.jupiter.Container;
@@ -1014,4 +1017,525 @@ class ParkingPersistenceIntegrationTest {
             .andExpect(header().string("Cache-Control", "no-store"))
             .andExpect(content().string(""));
     }
-}  
+
+    // Phase 5: Administrative mutations against the real MySQL database
+
+    private static final String ADMIN_SESSION_PATH = "/lots/1/parking_sessions/1";
+
+    private MockHttpServletRequestBuilder adminMutationRequest(String operation, String path) {
+        return switch (operation) {
+            case "plate" -> patch(path).contentType(MediaType.APPLICATION_JSON)
+                .content(plateJson(PLATE_B));
+            case "reallocate" -> post(path + "/reallocate");
+            case "delete" -> delete(path);
+            default -> throw new AssertionError("Unknown operation: " + operation);
+        };
+    }
+
+    private String attemptMutation(Runnable operation) {
+        try {
+            operation.run();
+            return "SUCCESS";
+        } catch (ParkingException exception) {
+            return exception.getFailure().name();
+        }
+    }
+
+    // License plate correction
+
+    @Test
+    void adminCorrectsActivePlateAndExitUsesCorrectedPlate() throws Exception {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+
+        mockMvc.perform(patch(ADMIN_SESSION_PATH).header("Authorization", ADMIN_AUTH)
+                .contentType(MediaType.APPLICATION_JSON).content(plateJson(PLATE_B)))
+            .andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.session_id").value(1))
+            .andExpect(jsonPath("$.plate_number").value(PLATE_B))
+            .andExpect(jsonPath("$.entry_time").value(NOW.toString()))
+            .andExpect(jsonPath("$.floor_number").value(1))
+            .andExpect(jsonPath("$.space_number").value(1))
+            .andExpect(jsonPath("$.exit_time").isEmpty());
+
+        ParkingSessionSnapshot corrected = new ParkingSessionSnapshot(
+            1L, PLATE_B, NOW, null, null, 1, 1);
+        assertEquals(corrected, parkingService.getParkingSession(LOT_ID, 1L));
+        assertEquals(List.of(), parkingService.getParkingHistory(LOT_ID, PLATE_A));
+        assertEquals(List.of(corrected), parkingService.getParkingHistory(LOT_ID, PLATE_B));
+        assertEquals(PLATE_B, jdbcTemplate.queryForObject("""
+            SELECT active_plate_number FROM parking_session WHERE lot_id = 1 AND session_id = 1
+            """, String.class));
+        assertEquals(new SpaceSummary(45, 1, 44), parkingService.getSpaceSummary(LOT_ID));
+        assertEquals(2L, nextSessionId());
+        assertEquals(1L, sessionCount());
+
+        assertFailure(ParkingFailure.SESSION_NOT_FOUND,
+            () -> parkingService.exitVehicle(LOT_ID, PLATE_A));
+        assertEquals(new ParkingExitResult(0L, 0L), parkingService.exitVehicle(LOT_ID, PLATE_B));
+        assertEquals(NOW, parkingService.getParkingSession(LOT_ID, 1L).exitTime());
+        assertEquals(new SpaceSummary(45, 0, 45), parkingService.getSpaceSummary(LOT_ID));
+    }
+
+    @Test
+    void adminCorrectsCompletedPlateEvenWhenTargetPlateIsActive() throws Exception {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+        jdbcTemplate.update("""
+            UPDATE parking_session SET entry_time = DATE_SUB(entry_time, INTERVAL 95 MINUTE)
+            WHERE lot_id = 1 AND session_id = 1
+            """);
+        parkingService.exitVehicle(LOT_ID, PLATE_A);
+        ParkingSessionSnapshot original = parkingService.getParkingSession(LOT_ID, 1L);
+        parkingService.enterVehicle(LOT_ID, PLATE_B);
+        ParkingSessionSnapshot active = parkingService.getParkingSession(LOT_ID, 2L);
+
+        mockMvc.perform(patch(ADMIN_SESSION_PATH).header("Authorization", ADMIN_AUTH)
+                .contentType(MediaType.APPLICATION_JSON).content(plateJson(PLATE_B)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.plate_number").value(PLATE_B))
+            .andExpect(jsonPath("$.parking_fee_krw").value(7000))
+            .andExpect(jsonPath("$.exit_time").value(NOW.toString()));
+
+        ParkingSessionSnapshot corrected = new ParkingSessionSnapshot(
+            1L, PLATE_B, original.entryTime(), original.exitTime(), original.parkingFeeKrw(), 1, 1);
+        assertEquals(corrected, parkingService.getParkingSession(LOT_ID, 1L));
+        assertEquals(active, parkingService.getParkingSession(LOT_ID, 2L));
+        assertEquals(List.of(active, corrected), parkingService.getParkingHistory(LOT_ID, PLATE_B));
+        assertEquals(List.of(), parkingService.getParkingHistory(LOT_ID, PLATE_A));
+        assertEquals(1L, count("SELECT COUNT(*) FROM parking_session WHERE active_plate_number IS NOT NULL"));
+        assertEquals(new SpaceSummary(45, 1, 44), parkingService.getSpaceSummary(LOT_ID));
+        assertEquals(2L, sessionCount());
+        assertEquals(3L, nextSessionId());
+    }
+
+    @Test
+    void adminCorrectingToSamePlatePreservesSessionAndCounter() {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+        ParkingSessionSnapshot original = parkingService.getParkingSession(LOT_ID, 1L);
+        assertEquals(original, parkingService.updatePlateNumber(LOT_ID, 1L, PLATE_A));
+        assertEquals(original, parkingService.getParkingSession(LOT_ID, 1L));
+        assertEquals(1L, sessionCount());
+        assertEquals(2L, nextSessionId());
+        assertEquals(new SpaceSummary(45, 1, 44), parkingService.getSpaceSummary(LOT_ID));
+    }
+
+    @Test
+    void adminRejectsConflictingActivePlateWithoutChangingEitherSession() throws Exception {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+        parkingService.enterVehicle(LOT_ID, PLATE_B);
+        ParkingSessionSnapshot first = parkingService.getParkingSession(LOT_ID, 1L);
+        ParkingSessionSnapshot second = parkingService.getParkingSession(LOT_ID, 2L);
+
+        mockMvc.perform(patch(ADMIN_SESSION_PATH).header("Authorization", ADMIN_AUTH)
+                .contentType(MediaType.APPLICATION_JSON).content(plateJson(PLATE_B)))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.error_code").value("VEHICLE_ALREADY_PARKED"));
+
+        assertEquals(first, parkingService.getParkingSession(LOT_ID, 1L));
+        assertEquals(second, parkingService.getParkingSession(LOT_ID, 2L));
+        assertEquals(2L, sessionCount());
+        assertEquals(3L, nextSessionId());
+        assertEquals(new SpaceSummary(45, 2, 43), parkingService.getSpaceSummary(LOT_ID));
+    }
+
+    @Test
+    void adminRejectsInvalidPlateWithoutChangingPersistentState() throws Exception {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+        ParkingSessionSnapshot original = parkingService.getParkingSession(LOT_ID, 1L);
+
+        mockMvc.perform(patch(ADMIN_SESSION_PATH).header("Authorization", ADMIN_AUTH)
+                .contentType(MediaType.APPLICATION_JSON).content(plateJson("ABC123")))
+            .andExpect(status().isBadRequest())
+            .andExpect(jsonPath("$.error_code").value("PLATE_NUMBER_INVALID"));
+        assertFailure(ParkingFailure.PLATE_NUMBER_INVALID,
+            () -> parkingService.updatePlateNumber(LOT_ID, 1L, "ABC123"));
+
+        assertEquals(original, parkingService.getParkingSession(LOT_ID, 1L));
+        assertEquals(1L, sessionCount());
+        assertEquals(2L, nextSessionId());
+        assertEquals(new SpaceSummary(45, 1, 44), parkingService.getSpaceSummary(LOT_ID));
+    }
+
+    // Parking space reallocation
+
+    @Test
+    void adminReallocatesToFirstAvailableSpaceAndReleasesPreviousSpace() throws Exception {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+        parkingService.enterVehicle(LOT_ID, PLATE_B);
+        ParkingSessionSnapshot original = parkingService.getParkingSession(LOT_ID, 1L);
+        ParkingSessionSnapshot other = parkingService.getParkingSession(LOT_ID, 2L);
+
+        mockMvc.perform(post(ADMIN_SESSION_PATH + "/reallocate").header("Authorization", ADMIN_AUTH))
+            .andExpect(status().isOk())
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(jsonPath("$.space_id").value(3))
+            .andExpect(jsonPath("$.floor_number").value(1))
+            .andExpect(jsonPath("$.space_number").value(3))
+            .andExpect(jsonPath("$.current_state").value("OCCUPIED"));
+
+        ParkingSessionSnapshot moved = new ParkingSessionSnapshot(1L, PLATE_A,
+            original.entryTime(), null, null, 1, 3);
+        assertEquals(moved, parkingService.getParkingSession(LOT_ID, 1L));
+        assertEquals(List.of(moved), parkingService.getParkingHistory(LOT_ID, PLATE_A));
+        assertEquals(other, parkingService.getParkingSession(LOT_ID, 2L));
+        assertEquals(3L, count("SELECT space_id FROM parking_session WHERE lot_id = 1 AND session_id = 1"));
+        assertEquals(3L, count("SELECT active_space_id FROM parking_session WHERE lot_id = 1 AND session_id = 1"));
+        List<ParkingSpaceSnapshot> spaces = parkingService.getFloorSpaces(LOT_ID, 1);
+        assertEquals(new ParkingSpaceSnapshot(1, 1, 1, ParkingSpaceState.AVAILABLE), spaces.get(0));
+        assertEquals(new ParkingSpaceSnapshot(2, 1, 2, ParkingSpaceState.OCCUPIED), spaces.get(1));
+        assertEquals(new ParkingSpaceSnapshot(3, 1, 3, ParkingSpaceState.OCCUPIED), spaces.get(2));
+        assertEquals(new SpaceSummary(45, 2, 43), parkingService.getSpaceSummary(LOT_ID));
+        assertEquals(2L, sessionCount());
+        assertEquals(3L, nextSessionId());
+
+        // The released space becomes available for a later entry.
+        assertEquals(new ParkingEntryResult(3L, 1, 1), parkingService.enterVehicle(LOT_ID, PLATE_C));
+        parkingService.exitVehicle(LOT_ID, PLATE_A);
+        assertEquals(Set.of(1, 2), parkingSessionRepo.findOccupiedSpaceIdsByFloor(LOT_ID, 1));
+    }
+
+    @Test
+    void adminReallocatesAcrossFloorsAndUpdatesBothFloorSummaries() {
+        for (int i = 0; i < 15; i++) {
+            parkingService.enterVehicle(LOT_ID, plate(i));
+        }
+        ParkingSessionSnapshot original = parkingService.getParkingSession(LOT_ID, 1L);
+        assertEquals(new ParkingSpaceSnapshot(16, 2, 1, ParkingSpaceState.OCCUPIED),
+            parkingService.reassignParkingSpace(LOT_ID, 1L));
+        assertEquals(new ParkingSessionSnapshot(1L, original.plateNumber(), original.entryTime(),
+            null, null, 2, 1), parkingService.getParkingSession(LOT_ID, 1L));
+        assertEquals(List.of(
+            new FloorSummary(1, new SpaceSummary(15, 14, 1)),
+            new FloorSummary(2, new SpaceSummary(15, 1, 14)),
+            new FloorSummary(3, new SpaceSummary(15, 0, 15))
+        ), parkingService.getFloorSummaries(LOT_ID));
+        assertEquals(15L, sessionCount());
+        assertEquals(16L, nextSessionId());
+    }
+
+    @Test
+    void adminCannotReallocateCompletedSession() throws Exception {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+        parkingService.exitVehicle(LOT_ID, PLATE_A);
+        parkingService.enterVehicle(LOT_ID, PLATE_B);
+        ParkingSessionSnapshot closed = parkingService.getParkingSession(LOT_ID, 1L);
+        ParkingSessionSnapshot active = parkingService.getParkingSession(LOT_ID, 2L);
+
+        mockMvc.perform(post(ADMIN_SESSION_PATH + "/reallocate").header("Authorization", ADMIN_AUTH))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.error_code").value("PARKING_SESSION_ALREADY_EXITED"));
+
+        assertEquals(closed, parkingService.getParkingSession(LOT_ID, 1L));
+        assertEquals(active, parkingService.getParkingSession(LOT_ID, 2L));
+        assertEquals(new SpaceSummary(45, 1, 44), parkingService.getSpaceSummary(LOT_ID));
+        assertEquals(3L, nextSessionId());
+    }
+
+    @Test
+    void adminCannotReallocateWhenNoAlternativeSpaceExists() throws Exception {
+        for (int i = 0; i < 45; i++) {
+            parkingService.enterVehicle(LOT_ID, plate(i));
+        }
+        ParkingSessionSnapshot original = parkingService.getParkingSession(LOT_ID, 1L);
+
+        mockMvc.perform(post(ADMIN_SESSION_PATH + "/reallocate").header("Authorization", ADMIN_AUTH))
+            .andExpect(status().isConflict())
+            .andExpect(jsonPath("$.error_code").value("PARKING_LOT_FULL"));
+
+        assertEquals(original, parkingService.getParkingSession(LOT_ID, 1L));
+        assertEquals(new SpaceSummary(45, 45, 0), parkingService.getSpaceSummary(LOT_ID));
+        assertEquals(45L, sessionCount());
+        assertEquals(46L, nextSessionId());
+        assertEquals(45L, count("SELECT COUNT(DISTINCT active_space_id) FROM parking_session WHERE lot_id = 1"));
+    }
+
+    // Hard delete
+
+    @Test
+    void adminDeletesActiveSessionAndReleasesSpaceWithoutReusingSessionId() throws Exception {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+
+        mockMvc.perform(delete(ADMIN_SESSION_PATH).header("Authorization", ADMIN_AUTH))
+            .andExpect(status().isNoContent())
+            .andExpect(header().string("Cache-Control", "no-store"))
+            .andExpect(content().string(""));
+        assertEquals(0L, sessionCount());
+        assertEquals(2L, nextSessionId());
+        assertEquals(new SpaceSummary(45, 0, 45), parkingService.getSpaceSummary(LOT_ID));
+        assertEquals(List.of(), parkingService.getParkingHistory(LOT_ID, PLATE_A));
+        assertEquals(ParkingSpaceState.AVAILABLE, parkingService.getFloorSpaces(LOT_ID, 1).getFirst().currentState());
+
+        mockMvc.perform(get(ADMIN_SESSION_PATH))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.error_code").value("PARKING_SESSION_NOT_FOUND"));
+        mockMvc.perform(delete(ADMIN_SESSION_PATH).header("Authorization", ADMIN_AUTH))
+            .andExpect(status().isNotFound())
+            .andExpect(jsonPath("$.error_code").value("PARKING_SESSION_NOT_FOUND"));
+
+        assertEquals(new ParkingEntryResult(2L, 1, 1), parkingService.enterVehicle(LOT_ID, PLATE_A));
+        assertEquals(3L, nextSessionId());
+        assertEquals(1L, sessionCount());
+    }
+
+    @Test
+    void adminDeletesCompletedSessionWithoutReleasingSpaceOccupiedByAnotherVehicle() throws Exception {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+        parkingService.exitVehicle(LOT_ID, PLATE_A);
+        parkingService.enterVehicle(LOT_ID, PLATE_B);
+        ParkingSessionSnapshot active = parkingService.getParkingSession(LOT_ID, 2L);
+
+        mockMvc.perform(delete(ADMIN_SESSION_PATH).header("Authorization", ADMIN_AUTH))
+            .andExpect(status().isNoContent());
+
+        assertEquals(active, parkingService.getParkingSession(LOT_ID, 2L));
+        assertEquals(List.of(), parkingService.getParkingHistory(LOT_ID, PLATE_A));
+        assertEquals(List.of(active), parkingService.getParkingHistory(LOT_ID, PLATE_B));
+        assertEquals(Set.of(1), parkingSessionRepo.findOccupiedSpaceIdsByFloor(LOT_ID, 1));
+        assertEquals(new SpaceSummary(45, 1, 44), parkingService.getSpaceSummary(LOT_ID));
+        assertEquals(1L, sessionCount());
+        assertEquals(3L, nextSessionId());
+        assertEquals(new ParkingEntryResult(3L, 1, 2), parkingService.enterVehicle(LOT_ID, PLATE_C));
+    }
+
+    // Authentication and nonexistent sessions
+
+    @Test
+    void adminMutationsRequireValidKeyAndLeaveDatabaseUnchanged() throws Exception {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+        ParkingSessionSnapshot original = parkingService.getParkingSession(LOT_ID, 1L);
+
+        for (String operation : List.of("plate", "reallocate", "delete")) {
+            for (boolean missingKey : List.of(true, false)) {
+                MockHttpServletRequestBuilder request = adminMutationRequest(operation, ADMIN_SESSION_PATH);
+                if (!missingKey) {
+                    request.header("Authorization", "Bearer wrong-key");
+                }
+                mockMvc.perform(request)
+                    .andExpect(status().isUnauthorized())
+                    .andExpect(header().string("WWW-Authenticate", "Bearer"))
+                    .andExpect(header().string("Cache-Control", "no-store"))
+                    .andExpect(jsonPath("$.error_code").value("ADMIN_KEY_INVALID"));
+                assertEquals(original, parkingService.getParkingSession(LOT_ID, 1L));
+                assertEquals(1L, sessionCount());
+                assertEquals(2L, nextSessionId());
+                assertEquals(new SpaceSummary(45, 1, 44), parkingService.getSpaceSummary(LOT_ID));
+            }
+        }
+    }
+
+    @Test
+    void adminMutationsRejectUnknownSessionWithoutChangingExistingSession() throws Exception {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+        ParkingSessionSnapshot original = parkingService.getParkingSession(LOT_ID, 1L);
+
+        for (String operation : List.of("plate", "reallocate", "delete")) {
+            mockMvc.perform(adminMutationRequest(operation, "/lots/1/parking_sessions/999")
+                    .header("Authorization", ADMIN_AUTH))
+                .andExpect(status().isNotFound())
+                .andExpect(jsonPath("$.error_code").value("PARKING_SESSION_NOT_FOUND"));
+            assertEquals(original, parkingService.getParkingSession(LOT_ID, 1L));
+        }
+        assertEquals(1L, sessionCount());
+        assertEquals(2L, nextSessionId());
+        assertEquals(new SpaceSummary(45, 1, 44), parkingService.getSpaceSummary(LOT_ID));
+    }
+
+    // Rollback after actual SQL has been flushed, not just an in-memory mutation.
+
+    @Test
+    void rollsBackAdminPlateCorrectionAndGeneratedActivePlate() {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+        ParkingSessionSnapshot original = parkingService.getParkingSession(LOT_ID, 1L);
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        IllegalStateException forcedFailure = new IllegalStateException("Forced plate correction failure");
+
+        IllegalStateException actual = assertThrows(IllegalStateException.class,
+            () -> tx.executeWithoutResult(status -> {
+                parkingService.updatePlateNumber(LOT_ID, 1L, PLATE_B);
+                entityManager.flush();
+                assertEquals(PLATE_B, jdbcTemplate.queryForObject("""
+                    SELECT active_plate_number FROM parking_session WHERE lot_id = 1 AND session_id = 1
+                    """, String.class));
+                throw forcedFailure;
+            }));
+        assertSame(forcedFailure, actual);
+        assertEquals(original, parkingService.getParkingSession(LOT_ID, 1L));
+        assertEquals(PLATE_A, jdbcTemplate.queryForObject("""
+            SELECT active_plate_number FROM parking_session WHERE lot_id = 1 AND session_id = 1
+            """, String.class));
+        assertEquals(List.of(), parkingService.getParkingHistory(LOT_ID, PLATE_B));
+        assertEquals(1L, sessionCount());
+        assertEquals(2L, nextSessionId());
+        assertEquals(new ParkingEntryResult(2L, 1, 2), parkingService.enterVehicle(LOT_ID, PLATE_B));
+    }
+
+    @Test
+    void rollsBackAdminReallocationAndPreservesOriginalSpace() {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+        ParkingSessionSnapshot original = parkingService.getParkingSession(LOT_ID, 1L);
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        IllegalStateException forcedFailure = new IllegalStateException("Forced reallocation failure");
+
+        IllegalStateException actual = assertThrows(IllegalStateException.class,
+            () -> tx.executeWithoutResult(status -> {
+                assertEquals(new ParkingSpaceSnapshot(2, 1, 2, ParkingSpaceState.OCCUPIED),
+                    parkingService.reassignParkingSpace(LOT_ID, 1L));
+                entityManager.flush();
+                assertEquals(2L, count("SELECT space_id FROM parking_session WHERE lot_id = 1 AND session_id = 1"));
+                assertEquals(2L, count("SELECT active_space_id FROM parking_session WHERE lot_id = 1 AND session_id = 1"));
+                // A lookup in the same persistence context must see the updated association.
+                assertEquals(2, parkingService.getParkingSession(LOT_ID, 1L).spaceNumber());
+                throw forcedFailure;
+            }));
+        assertSame(forcedFailure, actual);
+        assertEquals(original, parkingService.getParkingSession(LOT_ID, 1L));
+        assertEquals(Set.of(1), parkingSessionRepo.findOccupiedSpaceIdsByFloor(LOT_ID, 1));
+        assertEquals(new SpaceSummary(45, 1, 44), parkingService.getSpaceSummary(LOT_ID));
+        assertEquals(1L, sessionCount());
+        assertEquals(2L, nextSessionId());
+        assertEquals(new ParkingEntryResult(2L, 1, 2), parkingService.enterVehicle(LOT_ID, PLATE_B));
+    }
+
+    @Test
+    void rollsBackAdminHardDeleteAndRestoresActiveSession() {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+        ParkingSessionSnapshot original = parkingService.getParkingSession(LOT_ID, 1L);
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        IllegalStateException forcedFailure = new IllegalStateException("Forced delete failure");
+
+        IllegalStateException actual = assertThrows(IllegalStateException.class,
+            () -> tx.executeWithoutResult(status -> {
+                parkingService.deleteParkingSession(LOT_ID, 1L);
+                entityManager.flush();
+                assertEquals(0L, sessionCount());
+                throw forcedFailure;
+            }));
+        assertSame(forcedFailure, actual);
+        assertEquals(original, parkingService.getParkingSession(LOT_ID, 1L));
+        assertEquals(Set.of(1), parkingSessionRepo.findOccupiedSpaceIdsByFloor(LOT_ID, 1));
+        assertEquals(new SpaceSummary(45, 1, 44), parkingService.getSpaceSummary(LOT_ID));
+        assertEquals(1L, sessionCount());
+        assertEquals(2L, nextSessionId());
+        assertEquals(new ParkingEntryResult(2L, 1, 2), parkingService.enterVehicle(LOT_ID, PLATE_B));
+    }
+
+    // Concurrent administrator operations and normal vehicle operations.
+
+    @Test
+    void concurrentPlateCorrectionAndEntryCannotClaimSameActivePlate() throws Exception {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+        List<String> results = concurrently(List.of(
+            () -> attemptMutation(() -> parkingService.updatePlateNumber(LOT_ID, 1L, PLATE_B)),
+            () -> attemptMutation(() -> parkingService.enterVehicle(LOT_ID, PLATE_B))
+        ));
+        assertEquals(1L, results.stream().filter("SUCCESS"::equals).count());
+        assertEquals(1L, results.stream().filter(ParkingFailure.VEHICLE_ALREADY_PARKED.name()::equals).count());
+        assertEquals(1, parkingService.getParkingHistory(LOT_ID, PLATE_B).size());
+        assertEquals(PLATE_B, parkingService.getParkingHistory(LOT_ID, PLATE_B).getFirst().plateNumber());
+        assertNull(parkingService.getParkingHistory(LOT_ID, PLATE_B).getFirst().exitTime());
+        assertEquals(1L, jdbcTemplate.queryForObject("""
+            SELECT COUNT(*) FROM parking_session WHERE lot_id = 1 AND active_plate_number = ?
+            """, Long.class, PLATE_B));
+
+        if ("SUCCESS".equals(results.get(0))) {
+            assertEquals(PLATE_B, parkingService.getParkingSession(LOT_ID, 1L).plateNumber());
+            assertEquals(1L, sessionCount());
+            assertEquals(2L, nextSessionId());
+            assertEquals(new SpaceSummary(45, 1, 44), parkingService.getSpaceSummary(LOT_ID));
+        } else {
+            assertEquals(PLATE_A, parkingService.getParkingSession(LOT_ID, 1L).plateNumber());
+            assertEquals(PLATE_B, parkingService.getParkingSession(LOT_ID, 2L).plateNumber());
+            assertEquals(2L, sessionCount());
+            assertEquals(3L, nextSessionId());
+            assertEquals(new SpaceSummary(45, 2, 43), parkingService.getSpaceSummary(LOT_ID));
+        }
+    }
+
+    @Test
+    void concurrentReallocationAndEntryPreserveUniqueAssignmentsAtCapacity() throws Exception {
+        for (int i = 0; i < 44; i++) {
+            parkingService.enterVehicle(LOT_ID, plate(i));
+        }
+        List<String> results = concurrently(List.of(
+            () -> attemptMutation(() -> parkingService.reassignParkingSpace(LOT_ID, 1L)),
+            () -> attemptMutation(() -> parkingService.enterVehicle(LOT_ID, PLATE_A))
+        ));
+        assertEquals("SUCCESS", results.get(1));
+        ParkingSessionSnapshot moved = parkingService.getParkingSession(LOT_ID, 1L);
+        ParkingSessionSnapshot entered = parkingService.getParkingSession(LOT_ID, 45L);
+
+        if ("SUCCESS".equals(results.get(0))) {
+            assertEquals(3, moved.floorNumber());
+            assertEquals(15, moved.spaceNumber());
+            assertEquals(1, entered.floorNumber());
+            assertEquals(1, entered.spaceNumber());
+        } else {
+            assertEquals(ParkingFailure.LOT_FULL.name(), results.get(0));
+            assertEquals(1, moved.floorNumber());
+            assertEquals(1, moved.spaceNumber());
+            assertEquals(3, entered.floorNumber());
+            assertEquals(15, entered.spaceNumber());
+        }
+        assertEquals(plate(0), moved.plateNumber());
+        assertEquals(PLATE_A, entered.plateNumber());
+        assertEquals(new SpaceSummary(45, 45, 0), parkingService.getSpaceSummary(LOT_ID));
+        assertEquals(45L, sessionCount());
+        assertEquals(46L, nextSessionId());
+        assertEquals(45L, count("SELECT COUNT(DISTINCT active_space_id) FROM parking_session WHERE lot_id = 1"));
+    }
+
+    @Test
+    void concurrentHardDeleteAndExitLeaveNoSessionOrOccupiedSpace() throws Exception {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+        List<String> results = concurrently(List.of(
+            () -> attemptMutation(() -> parkingService.deleteParkingSession(LOT_ID, 1L)),
+            () -> attemptMutation(() -> parkingService.exitVehicle(LOT_ID, PLATE_A))
+        ));
+        assertEquals("SUCCESS", results.get(0));
+        assertTrue(Set.of("SUCCESS", ParkingFailure.SESSION_NOT_FOUND.name()).contains(results.get(1)));
+        assertEquals(0L, sessionCount());
+        assertEquals(2L, nextSessionId());
+        assertEquals(List.of(), parkingService.getParkingHistory(LOT_ID, PLATE_A));
+        assertEquals(new SpaceSummary(45, 0, 45), parkingService.getSpaceSummary(LOT_ID));
+        assertEquals(new ParkingEntryResult(2L, 1, 1), parkingService.enterVehicle(LOT_ID, PLATE_A));
+    }
+
+    @Test
+    void hardDeleteHonorsLotLockTimeoutAndCanBeRetriedAfterLockRelease() throws Exception {
+        parkingService.enterVehicle(LOT_ID, PLATE_A);
+        ParkingSessionSnapshot original = parkingService.getParkingSession(LOT_ID, 1L);
+        TransactionTemplate tx = new TransactionTemplate(transactionManager);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+
+        try {
+            tx.executeWithoutResult(status -> {
+                assertEquals(LOT_ID, jdbcTemplate.queryForObject("""
+                    SELECT lot_id FROM parking_lot WHERE lot_id = 1 FOR UPDATE
+                    """, Integer.class));
+
+                Future<?> request = pool.submit(() -> {
+                    mockMvc.perform(delete(ADMIN_SESSION_PATH).header("Authorization", ADMIN_AUTH))
+                        .andExpect(status().isServiceUnavailable())
+                        .andExpect(jsonPath("$.error_code").value("PARKING_LOT_BUSY"));
+                    return null;
+                });
+                assertDoesNotThrow(() -> request.get(15, TimeUnit.SECONDS));
+            });
+        } finally {
+            pool.shutdownNow();
+            assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS));
+        }
+
+        assertEquals(original, parkingService.getParkingSession(LOT_ID, 1L));
+        assertEquals(1L, sessionCount());
+        assertEquals(2L, nextSessionId());
+        assertEquals(new SpaceSummary(45, 1, 44), parkingService.getSpaceSummary(LOT_ID));
+
+        // Explicit retry after confirming the session still exists and the lock is released.
+        mockMvc.perform(delete(ADMIN_SESSION_PATH).header("Authorization", ADMIN_AUTH))
+            .andExpect(status().isNoContent());
+        assertEquals(0L, sessionCount());
+        assertEquals(2L, nextSessionId());
+        assertEquals(new SpaceSummary(45, 0, 45), parkingService.getSpaceSummary(LOT_ID));
+    }
+}

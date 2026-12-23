@@ -97,10 +97,10 @@ public class ParkingService {
         int lotId,
         long sessionId
     ) {
-        ParkingSessionId is = new ParkingSessionId(lotId, sessionId);
+        ParkingSessionId id = new ParkingSessionId(lotId, sessionId);
 
         return parkingSessionRepo
-            .findById(is)
+            .findById(id)
             .orElseThrow(() -> new ParkingException(
                 ParkingFailure.SESSION_NOT_FOUND, 
                 "Parking session not found: " + sessionId
@@ -199,7 +199,7 @@ public class ParkingService {
         if(!LicensePlateRules.isValid(newPlateNumber)) {
             throw new ParkingException(
                 ParkingFailure.PLATE_NUMBER_INVALID, 
-                "Invalid plate number.s"
+                "Invalid plate number."
             );
         }
 
@@ -233,7 +233,7 @@ public class ParkingService {
     }
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
-    public ParkingSpaceSnapshot reaassignParkingSpace(
+    public ParkingSpaceSnapshot reassignParkingSpace(
         int lotId,
         long sessionId
     ) {
@@ -272,7 +272,7 @@ public class ParkingService {
 
     @Transactional(isolation = Isolation.READ_COMMITTED)
     public void deleteParkingSession(int lotId, long sessionId) {
-        requireLotEntity(lotId);
+        requireLockedLot(lotId);
         ParkingSessionEntity session = requireSessionEntity(lotId, sessionId);
 
         parkingSessionRepo.delete(session);

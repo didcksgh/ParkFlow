@@ -356,23 +356,132 @@ public class ConsoleController {
         printParkingSessionResponse(response);
     }
 
+    private void recoverReallocation(long sessionId) 
+        throws InterruptedException{
+        try {
+            ParkingSessionResponse response = apiClient.getParkingSession(lotId, sessionId);
+            out.println("Current session state: ");
+            printParkingSessionResponse(response);
+            out.println(
+                "Session Status: "
+                    + (response.exitTime() == null
+                        ? "ACTIVE"
+                        : "COMPLETED")
+            );
+        }catch(ParkingApiException e) {
+            printApiError(e);
+
+            if (isSessionNotFound(e)) {
+                out.println("The targeted session was not found.");
+            }
+
+        } catch (IOException e) {
+            out.println("Failed to retrieve current session state.");
+        }
+
+        out.println(
+            "The original reallocation outcome could not be confirmed."
+        );
+
+        out.println(
+            "No automatic reallocation retry was performed."
+        );
+    }
+
     private void reallocateParkingSpace(String adminKey)
         throws ParkingApiException, IOException, InterruptedException 
     {
         long sessionId = readSessionId();
 
-        ParkingSpaceResponse response = apiClient.reassignParkingSpace(
-            lotId, 
-            sessionId, 
-            adminKey
-        );
+        ParkingSpaceResponse response; 
+        try {
+            response = apiClient.reassignParkingSpace(
+                lotId, 
+                sessionId, 
+                adminKey
+            );
 
+        }catch(IOException e) {
+            out.println("Reallocation outcome is unknown.");
+            out.println("Checking current session state...");
+
+            recoverReallocation(sessionId);
+            return;
+
+        }
         out.println("Parking space reallocate successfully");
 
         out.println(
             "New Assigned Parking Space: " 
             + formatParkingLocation(response.floorNumber(), response.spaceNumber())
         );
+    }
+
+    private boolean isSessionNotFound(ParkingApiException e) {
+        return e.getStatusCode() == 404
+            && "PARKING_SESSION_NOT_FOUND".equals(
+                e.getErrorCode()
+            );
+    }
+
+    private void printDeletionObjectiveSatisfied(long sessionId) {
+        out.println(
+            "Deletion objective satisfied. "
+                + "The targeted session is absent."
+        );
+
+        out.println("Session ID: " + sessionId);
+    }
+
+    private void recoverDeletion(long sessionId, String adminKey)
+        throws ParkingApiException, IOException, InterruptedException 
+    {
+        try{
+            apiClient.getParkingSession(lotId, sessionId);
+        }catch (ParkingApiException e) {
+            if (isSessionNotFound(e)) {
+                printDeletionObjectiveSatisfied(sessionId);
+                return;
+            }
+
+            printApiError(e);
+
+            out.println("Deletion outcome could not be confirmed.");
+            return;
+
+        } catch (IOException e) {
+            out.println("Failed to retrieve current session state.");
+            out.println("Deletion outcome could not be confirmed.");
+            return;
+        }
+
+        out.println("The targeted session still exists.");
+        out.println("Retrying deletion once...");
+
+        try {
+            apiClient.deleteParkingSession(
+                lotId,
+                sessionId,
+                adminKey
+            );
+
+            printDeletionObjectiveSatisfied(sessionId);
+
+        } catch (ParkingApiException e) {
+
+            if (isSessionNotFound(e)) {
+                printDeletionObjectiveSatisfied(sessionId);
+                return;
+            }
+
+            // Let runAdminMenu() handle definitive HTTP errors.
+            throw e;
+
+        } catch (IOException e) {
+            out.println("Deletion retry failed.");
+            out.println("Deletion outcome could not be confirmed.");
+            out.println("No further retry will be performed.");
+        }
     }
 
     private void deleteParkingSession(String adminKey) 
@@ -393,11 +502,20 @@ public class ConsoleController {
             return;
         }
 
-        apiClient.deleteParkingSession(
-            lotId, 
-            sessionId, 
-            adminKey
-        );
+        try {
+            apiClient.deleteParkingSession(
+                lotId, 
+                sessionId, 
+                adminKey
+            );
+        } catch(IOException e) {
+            out.println("Deletion outcome is unknown.");
+            out.println("Checking current session state...");
+
+            recoverDeletion(sessionId, adminKey);
+            return;
+
+        }
 
         out.println("Parking session deleted successfully.");
         out.println("Deleted Session ID: " + sessionId);

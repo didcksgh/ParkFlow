@@ -25,6 +25,7 @@ import com.parkflow.api.dto.VehicleExitResponse;
 import com.parkflow.api.exception.ParkingApiException;
 import com.parkflow.domain.ParkingSpaceState;
 
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.PropertyNamingStrategies;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -221,6 +222,9 @@ public class ConsoleController {
             } catch(ParkingApiException e) {
                 printApiError(e);
 
+            } catch (JacksonException e) {
+                out.println("Failed to process JSON data.");
+                out.println("Check the current state before retrying.");
             } catch(IOException e) {
                 out.println("Failed to communicate with the server.");
                 out.println("Details: " + e.getMessage());
@@ -328,6 +332,9 @@ public class ConsoleController {
                     return;
                 }
 
+            }catch (JacksonException e) {
+                out.println("Failed to process JSON data.");
+                out.println("Check the current state before retrying.");
             } catch (IOException e) {
                 out.println("Failed to communicate with the server.");
                 out.println(
@@ -454,6 +461,9 @@ public class ConsoleController {
                 out.println("The targeted session was not found.");
             }
 
+        } catch (JacksonException e) {
+            out.println("Failed to read current session state.");
+
         } catch (IOException e) {
             out.println("Failed to retrieve current session state.");
         }
@@ -516,7 +526,13 @@ public class ConsoleController {
         throws ParkingApiException, InterruptedException 
     {
         try{
-            apiClient.getParkingSession(lotId, sessionId);
+            ParkingSessionResponse response = apiClient.getParkingSession(lotId, sessionId);
+
+            if(response == null) {
+                out.println("Invalid session response.");
+                out.println("Deletion outcome could not be confirmed.");
+                return;
+            }
         }catch (ParkingApiException e) {
             if (isSessionNotFound(e)) {
                 printDeletionObjectiveSatisfied(sessionId);
@@ -525,6 +541,11 @@ public class ConsoleController {
 
             printApiError(e);
 
+            out.println("Deletion outcome could not be confirmed.");
+            return;
+
+        }  catch (JacksonException e) {
+            out.println("Failed to read current session state.");
             out.println("Deletion outcome could not be confirmed.");
             return;
 

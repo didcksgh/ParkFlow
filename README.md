@@ -17,7 +17,7 @@ advance parking-space assignment can eliminate unsuccessful
 availability inspections under simplified assumptions.
 
 At 80% occupancy, the sequential-search baseline produced
-an average of 3.59 unsuccessful inspections per arrival.
+an average of 3.60 unsuccessful inspections per arrival.
 
 These results do not represent measured real-world
 congestion or travel-time improvements.

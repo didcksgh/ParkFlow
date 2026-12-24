@@ -1,15 +1,22 @@
 # ParkFlow V3 — REST API Contract
 
-**Status:** V3 server implemented and verified through Phase 5; administrator CLI and Docker verification pending\
+**Status:** V3 implementation complete; final delivery verification in progress  
 **Version:** V3 — Parking Space Allocation & Management  
 **Tracking issue:** [#10 — Define Requirements and API Contract](https://github.com/didcksgh/ParkFlow/issues/10)  
-**Latest completed implementation issue:** [#14 — Administrative Operations and Authentication](https://github.com/didcksgh/ParkFlow/issues/14)\
+**Final verification issue:** [#17 — Integration Testing, Allocation Simulation and Documentation](https://github.com/didcksgh/ParkFlow/issues/17)  
 **Base URL (local development):** `http://localhost:8080`  
 **Media type:** `application/json` for requests and responses with JSON bodies
 
-> This document specifies the V3 REST API and the remaining client/runtime acceptance targets. The V2 contract remains available in `docs/api/api-contract.md` at Git tag `v2.0.0`.
+> This document specifies the implemented V3 REST API,
+> administrator CLI workflows, persistence guarantees,
+> and client recovery policies.
 >
-> **Phase 5 implementation boundary (2026-12-23):** All 11 server endpoints, MySQL persistence, transaction/concurrency control and administrator authentication are implemented. Local `./mvnw clean verify` passed 373 tests (including 60 MySQL-backed integration tests), with zero failures, errors or skips, and produced an executable Spring Boot JAR. Administrator client/CLI workflows (Phase 6), Docker deployment (Phase 7) and final delivery verification (Phase 8) remain pending. This is a trusted-local-environment prototype, not a production security claim.
+> The V2 contract remains available in
+> `docs/api/api-contract.md` at Git tag `v2.0.0`.
+>
+> ParkFlow V3 is a reproducible, allocation-focused backend
+> prototype intended for trusted local environments.
+> It is not a production parking-control or payment system.
 
 ## 1. Problem definition and objective
 
@@ -162,7 +169,17 @@ Public means no admin key is required by this prototype, not that the applicatio
 | DELETE | `/lots/{lot_id}/parking_sessions/{session_id}` | 204 | Admin |
 | GET | `/admin/auth/verify` | 204 | Admin |
 
-All paths containing `lot_id`, `session_id` or `floor_number` require the corresponding positive integer path parameter. Endpoints without a documented request body require none. Admin requests use `Authorization: Bearer <admin_key>` (Section 8).
+Path parameters `lot_id`, `session_id` and
+`floor_number` represent positive integer identifiers.
+
+Clients must provide valid identifiers within their
+supported numeric ranges. Nonexistent numeric identifiers
+are handled through resource lookup, while malformed or
+out-of-range values may produce framework-level errors.
+
+Endpoints without a documented request body require none.
+Admin requests use `Authorization: Bearer <admin_key>`
+(Section 8).
 
 ## 6. Public API specifications
 
@@ -688,7 +705,13 @@ Malformed JSON, invalid path parameter types/ranges, unsupported media types and
 
 ## 10. Client network failure and retry policy
 
-The administrator client recovery flows below remain Phase 6 requirements; the implemented server does not perform client-side replay or recovery.
+The V3 CLI implements bounded recovery for ambiguous
+transport failures during administrative reallocation
+and deletion operations.
+
+The server does not automatically replay failed mutations.
+Recovery decisions are made by the client according to
+the policies below.
 
 ### 10.1 General rules
 
@@ -702,6 +725,14 @@ The administrator client recovery flows below remain Phase 6 requirements; the i
 - Read-only GET requests are safe to issue again. Apart from the explicit recovery flows below, general retry automation is not required in V3.
 - If execution is interrupted (`InterruptedException`), preserve the Java thread interruption status and stop the current workflow rather than automatically retrying.
 - Recovery reads should obtain current server data rather than a stale cached response.
+- The CLI HTTP client uses a 3-second connection timeout
+  and a 5-second per-request timeout.
+- A request timeout does not guarantee that the server-side
+  transaction has failed or rolled back.
+- A successful HTTP response with an unreadable JSON body
+  is handled separately from transport failures.
+  The CLI does not automatically replay the mutation or
+  initiate transport-failure recovery for that error.
 
 ### 10.2 Reallocation recovery
 
@@ -744,16 +775,21 @@ The safety of retrying depends on the same stable resource identity, including t
 
 ## 11. CLI interaction contract
 
-The administrator menu, authenticated client requests and bounded recovery flows in this section are the intended Phase 6 CLI contract, not a claim that they are implemented as of Phase 5.
+The V3 CLI implements administrator authentication,
+detailed availability navigation, administrative mutations,
+and bounded network-failure recovery.
+
+All authoritative parking and allocation decisions remain
+on the server.
 
 ### 11.1 Main menu
 
 ```text
-1. View Parking Availability
+1. View Available Parking Spaces
 2. Enter Vehicle
 3. Exit Vehicle
 4. Search Parking Session
-5. View Vehicle History
+5. View Vehicle Parking History
 6. Admin Menu
 0. Exit
 ```
@@ -785,6 +821,15 @@ Separate summary requests can show different points in time. Do not use displaye
 ```
 
 Prompt for the admin key and call the verification endpoint before entering the menu. Enter only upon `204`; otherwise deny menu access and display an appropriate failure. Every protected request, including detailed availability reads, includes the key. Administrative mutations identify the target by session ID. After a successful reallocation, display the new space label. For deletion, handle `204` without parsing JSON. Apply the explicit recovery policies in Section 10.
+- Administrator key input is hidden when a Java Console
+  is available. Otherwise, the CLI warns that input
+  cannot be hidden and uses standard input.
+- A protected request returning `401 ADMIN_KEY_INVALID`
+  terminates the current administrator interaction.
+- Hard deletion requires explicit confirmation before
+  the initial DELETE request is sent.
+- The confirmation does not apply to the bounded recovery
+  retry for the same session identifier.
 
 ## 12. Compatibility with V2
 
@@ -831,11 +876,21 @@ All authoritative allocation and mutation logic lives on the server. The CLI nev
 
 ## 14. Verification and acceptance criteria
 
-Phase 1 established this contract; Phases 2–5 implemented the server and its persistence, transaction and administrator features.
+Phase 1 established the V3 contract. Phases 2–7
+implemented the domain model, persistence layer,
+transaction management, administrative operations,
+HTTP client, CLI and containerized local runtime.
 
-**Verified on 2026-12-23:** Local `./mvnw clean verify` completed successfully: 373 tests, zero failures, zero errors and zero skipped. This includes 60 MySQL-backed integration tests, 74 REST controller tests, 55 service tests and 22 session-entity tests, among other tests. The build produced an executable Spring Boot JAR. These are observed test counts, not a code-coverage percentage or proof of correctness under every workload.
+Phase 8 consolidates automated verification and
+delivery documentation.
 
-The table below retains acceptance criteria across V3. Server-side behavior has been tested through Phase 5, including constraint enforcement, restart persistence, rollback, concurrent writes, lock timeouts and protected requests. Administrator CLI recovery/navigation, Docker volume recreation and final delivery verification remain pending; the table is not a claim that every listed scenario has already been executed.
+### Automated verification
+
+Verified on 2026-12-24 using:
+
+```bash
+./mvnw clean verify
+```
 
 | Scenario | Expected result |
 | --- | --- |
@@ -898,3 +953,11 @@ The table below retains acceptance criteria across V3. Server-side behavior has 
 - Consider `OUT_OF_SERVICE` in V4, including state transition rules, assignment eligibility, summary invariants and corresponding API changes.
 - Consider stronger authentication/TLS, audit logs, soft deletion, idempotency keys, aggregate snapshots and live updates in later versions when justified.
 - Any optional allocation simulation must disclose facility geometry, workload and driver assumptions, baseline strategy and measurement methodology. Simulated search effort is not evidence of measured real-world congestion reduction.
+- Lot-level pessimistic locking serializes parking mutations
+  within each lot. This simplifies consistency guarantees
+  but may limit write throughput under high contention.
+  Production throughput and latency have not been benchmarked.
+- Docker Compose provides a reproducible local runtime,
+  not production deployment infrastructure. Database backups,
+  high availability, automated disaster recovery and
+  production-grade secret management are outside V3 scope.

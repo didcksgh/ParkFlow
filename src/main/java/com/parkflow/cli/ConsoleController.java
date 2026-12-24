@@ -241,7 +241,6 @@ public class ConsoleController {
     private void enterAdminMenu() 
         throws ParkingApiException, IOException, InterruptedException {
         
-        out.print("Enter Admin Key: ");
         String adminKey = readAdminKey();
 
         if(adminKey.isBlank()) {

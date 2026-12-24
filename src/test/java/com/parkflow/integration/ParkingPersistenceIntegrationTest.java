@@ -1538,4 +1538,66 @@ class ParkingPersistenceIntegrationTest {
         assertEquals(2L, nextSessionId());
         assertEquals(new SpaceSummary(45, 0, 45), parkingService.getSpaceSummary(LOT_ID));
     }
+
+    @Test
+    void allocatesAllSpacesInFloorAndSpacePriorityOrder() {
+        int floors = 3;
+        int spacesPerFloor = 15;
+        int totalSpaces = floors * spacesPerFloor;
+
+        for (int i = 0; i < totalSpaces; i++) {
+            int expectedFloor = i / spacesPerFloor + 1;
+            int expectedSpace = i % spacesPerFloor + 1;
+            long expectedSessionId = i + 1L;
+
+            ParkingEntryResult result =
+                parkingService.enterVehicle(LOT_ID, plate(i));
+
+            assertEquals(
+                new ParkingEntryResult(
+                    expectedSessionId,
+                    expectedFloor,
+                    expectedSpace
+                ),
+                result,
+                "Unexpected allocation at entry " + expectedSessionId
+            );
+
+            assertEquals(
+                new SpaceSummary(
+                    totalSpaces,
+                    i + 1,
+                    totalSpaces - i - 1
+                ),
+                parkingService.getSpaceSummary(LOT_ID)
+            );
+        }
+
+        assertEquals(List.of(
+            new FloorSummary(1, new SpaceSummary(15, 15, 0)),
+            new FloorSummary(2, new SpaceSummary(15, 15, 0)),
+            new FloorSummary(3, new SpaceSummary(15, 15, 0))
+        ), parkingService.getFloorSummaries(LOT_ID));
+
+        assertEquals(45L, sessionCount());
+        assertEquals(46L, nextSessionId());
+
+        assertEquals(45L, count(
+            "SELECT COUNT(DISTINCT active_space_id) " +
+            "FROM parking_session WHERE lot_id = 1"
+        ));
+
+        assertFailure(
+            ParkingFailure.LOT_FULL,
+            () -> parkingService.enterVehicle(LOT_ID, PLATE_B)
+        );
+
+        assertEquals(45L, sessionCount());
+        assertEquals(46L, nextSessionId());
+
+        assertEquals(
+            new SpaceSummary(45, 45, 0),
+            parkingService.getSpaceSummary(LOT_ID)
+        );
+    }
 }

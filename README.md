@@ -10,6 +10,21 @@ The initial configuration contains one parking lot with three basement floors an
 
 [API Contract](docs/api/api-contract.md) · [Docker Deployment Guide](docs/deployment/docker.md)
 
+## Allocation Simulation
+
+A reproducible, model-based analysis illustrates how
+advance parking-space assignment can eliminate unsuccessful
+availability inspections under simplified assumptions.
+
+At 80% occupancy, the sequential-search baseline produced
+an average of 3.59 unsuccessful inspections per arrival.
+
+These results do not represent measured real-world
+congestion or travel-time improvements.
+
+See the [Allocation Simulation](docs/analysis/allocation-simulation.md)
+for methodology, results, limitations and reproduction instructions.
+
 ## 1. Problem and solution
 
 In free-choice parking facilities, drivers may have to inspect multiple spaces or floors before finding an available spot. At high utilization, this additional movement can contribute to congestion inside a parking facility.

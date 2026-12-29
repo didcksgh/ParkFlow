@@ -38,3 +38,12 @@ jobs:
 
             - name: Build and run tests
               run: ./mvnw -B verify
+
+            - name: Upload test reports
+              if: always()
+              uses: actions/upload-artifact@v7
+              with:
+                name: parkflow-test-reports
+                path: target/surefire-reports/
+                retention-days: 14
+                if-no-files-found: warn
